@@ -1,6 +1,47 @@
-node_modules/
-dist/
-release/
+# Dependencies
+/node_modules/
+
+# Build & Packaging Outputs
+/dist/
+/release/
+/out/
+/build/
+native/**/target/
+*.exe
+*.pdb
+
+# Local SQLite Databases & Runtime State
+*.db
+*.db-wal
+*.db-shm
+*.db.tmp
+*.sqlite
+*.sqlite3
+
+# Caches & Test Artifacts
+.vite/
+.eslintcache
+*.tsbuildinfo
+/coverage/
+.nyc_output/
+/test-results/
+/playwright-report/
+
+# Logs & Local Environment Files
 *.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+.env
+.env.*
+!.env.example
+
+# OS & Editor Metadata
 .DS_Store
 Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

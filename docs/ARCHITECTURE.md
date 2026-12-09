@@ -1,58 +1,52 @@
-# COMPANION — Architecture Overview (Phase 0)
+# COMPANION — Architecture Overview (Phase 1)
 
-## 1. Process Model
-COMPANION uses Electron's multi-process architecture with strict boundary isolation:
+## 1. Multi-Process & Sidecar Architecture
 
 ```
-┌────────────────────────────────────────────────────────────────┐
-│ Electron Main Process (src/main/)                              │
-│  - Single-instance lock & lifecycle (index.ts)                 │
-│  - Dashboard BrowserWindow singleton (dashboard-window.ts)     │
-│  - Floating Pet BrowserWindow (pet-window.ts)                  │
-│  - System Tray manager (tray-manager.ts)                       │
-│  - Daily Review Invitation coordinator (notification-manager)  │
-│  - Validated IPC router (ipc/index.ts)                         │
-└──────────────────────────┬─────────────────────────────────────┘
-                           │ contextBridge (IPC)
-          ┌────────────────┴────────────────┐
-          ▼                                 ▼
-┌──────────────────────┐         ┌──────────────────────┐
-│ Preload (sandboxed)  │         │ Preload (sandboxed)  │
-│ src/preload/index.ts │         │ src/preload/index.ts │
-└──────────┬───────────┘         └──────────┬───────────┘
-           ▼                                ▼
-┌──────────────────────┐         ┌──────────────────────┐
-│ Dashboard Renderer   │         │ Pet Renderer         │
-│ src/renderer/        │         │ src/renderer/        │
-│ index.html           │         │ pet.html             │
-│ (React + Tailwind)   │         │ (React + SVG Pet)    │
-└──────────────────────┘         └──────────────────────┘
+Windows Operating System (Win32 APIs)
+        │
+        ▼
+Rust Activity Monitor Sidecar (native/activity-monitor/)
+  - GetForegroundWindow + GetWindowThreadProcessId + QueryFullProcessImageNameW
+  - GetLastInputInfo (idle threshold)
+  - WTSRegisterSessionNotification (lock/unlock)
+  - WM_POWERBROADCAST (sleep/wake)
+        │
+        │ Versioned JSON Lines Protocol over stdio (docs/PROTOCOL.md)
+        ▼
+Electron Main Process (src/main/)
+  ├── ActivityMonitorService (sidecar lifecycle, recovery, pause/resume)
+  ├── SessionEngine (deterministic timestamp & monotonic interval state machine)
+  ├── CompanionSqliteDatabase (sql.js WASM SQLite + migrations + atomic disk writes)
+  ├── PetStateManager (monitoring state -> neutral pet mood mapping)
+  ├── DashboardWindowManager (singleton focus/restore)
+  ├── PetWindowManager (transparent, non-focusable, persisted workArea position)
+  ├── TrayManager (native tray icon + quick actions)
+  └── Validated IPC Router (src/main/ipc/index.ts)
+        │
+        │ contextBridge (window.companionApi)
+        ▼
+Sandboxed Preload (src/preload/index.ts) ──► React Renderer (src/renderer/)
+                                               ├── Dashboard (index.html)
+                                               └── Floating Pet (pet.html)
 ```
 
 ## 2. Directory Responsibilities
-- `src/shared/` — Shared TypeScript interfaces, IPC channel constants, runtime validators, and category metadata consumed by both Electron and React.
-- `src/main/` — Window creation, Windows work-area clamping, tray icon generation and menu actions, single-instance locking, notification invitation coordination, and IPC handlers.
-- `src/preload/` — Single-file bundled CommonJS preload script exposing a narrow `window.companionApi` object via `contextBridge`.
-- `src/renderer/` — React UI split into `app/`, `components/`, `layouts/`, `features/`, `lib/`, `mock-data/`, `styles/`, and `types/`.
-- `tests/` — Vitest unit and component tests covering main-process window/tray/IPC logic and renderer interactive flows.
+- `native/activity-monitor/` — Rust Windows activity sidecar crate (`config.rs`, `protocol.rs`, `foreground.rs`, `idle.rs`, `session.rs`, `windows_events.rs`, `monitor.rs`, `main.rs`).
+- `src/shared/` — Shared TypeScript interfaces, IPC channel constants, runtime validators, and duration helpers.
+- `src/main/database/` — Versioned SQLite migrations and `CompanionSqliteDatabase` (`sql.js` with atomic temp-file rename persistence).
+- `src/main/monitoring/` — Protocol validator, deterministic `SessionEngine`, and `ActivityMonitorService`.
+- `src/main/pet/` — `PetStateManager` mapping real monitoring/idle/lock/error state to neutral pet states.
+- `src/main/windows/` & `src/main/tray/` — Dual-window lifecycle, display clamping, and system tray.
+- `src/preload/` — Single-file CJS preload bundle exposing narrow typed `window.companionApi`.
+- `src/renderer/` — React UI (`app/`, `components/`, `layouts/`, `features/`, `lib/`, `mock-data/`, `styles/`, `types/`).
 
-## 3. Window Architecture
+## 3. SQLite Persistence & Crash Recovery
+- Stored locally at `path.join(app.getPath('userData'), 'companion.db')`.
+- Tables: `activity_sessions`, `applications`, `activity_events`, `user_settings`, `schema_migrations`.
+- On startup, `recoverUnfinishedSessions` closes any `ended_at IS NULL` rows left from an unexpected crash using their last `updated_at` (`end_reason = 'recovery'`), ensuring zero downtime inflation and zero negative durations.
 
-### Floating Pet Window (`pet-window.ts`)
-- `transparent: true`, `frame: false`, `resizable: false`, `alwaysOnTop: true`, `skipTaskbar: true`.
-- `focusable: false` on creation so hovering/dragging does not steal keyboard focus from the user's active editor or terminal.
-- Positioned in the bottom-right corner of the primary display's `workArea` on startup, and clamped to the nearest display `workArea` whenever dragged or moved via IPC.
-- Clicking the pet triggers `companion:open-dashboard`, which restores/focuses the existing dashboard or creates it if closed.
-
-### Dashboard Window (`dashboard-window.ts`)
-- Enforced singleton (`getDashboardWindow()`): repeated clicks on the pet, tray `Open Dashboard`, or notification `Show me` focus and restore the existing window instead of spawning duplicates.
-- Supports deep-linking to a specific section (e.g., tray `Settings` navigates the dashboard directly to `settings`).
-- Dark background (`#0b0c10`) matching the UI to avoid white flashes during startup.
-
-## 4. State Management
-Phase 0 uses lightweight React state (`CompanionStateContext` backed by `useState`/`useCallback`) plus main-process window state (`petVisible`, active notification dismissal) synchronized over typed IPC events. No Redux or external state libraries are used.
-- Goals and application category overrides live in memory for the current session and derive updated category totals dynamically from the centralized mock dataset.
-
-## 5. Build Pipeline
-- **Renderer:** `vite build` compiles `src/renderer/index.html` and `src/renderer/pet.html` to `dist/renderer/` with relative `./` asset paths.
-- **Electron:** `scripts/build-electron.mjs` bundles `src/main/index.ts` -> `dist/main/index.js` and `src/preload/index.ts` -> `dist/preload/index.js` via `esbuild` (CommonJS, `external: ['electron']`). Bundling preload as a single CJS file ensures `sandbox: true` functions without relative `require()` failures.
+## 4. Build Pipeline
+- **Rust Sidecar:** `scripts/build-rust.mjs` compiles `native/activity-monitor` and stages `dist/native/companion-activity-monitor.exe`.
+- **Electron Main & Preload:** `scripts/build-electron.mjs` bundles `dist/main/index.js`, `dist/preload/index.js`, and copies `dist/main/sql-wasm.wasm`.
+- **Renderer:** `vite build` compiles `dist/renderer/index.html` and `dist/renderer/pet.html` with strict production CSP.

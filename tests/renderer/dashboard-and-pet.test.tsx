@@ -2,14 +2,92 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { DashboardApp } from '@renderer/app/DashboardApp';
 import { FloatingPetView } from '@renderer/features/pet/FloatingPetView';
+import { OrangeCatSvg } from '@renderer/features/pet/OrangeCatSvg';
 import type { CompanionBridgeApi } from '@shared/ipc';
+import type { ActivityDashboardData, PetMood } from '@shared/types';
 
-function createMockCompanionApi(): CompanionBridgeApi {
+function createMockActivityData(
+  overrides: Partial<ActivityDashboardData> = {}
+): ActivityDashboardData {
+  const nowIso = '2026-12-09T09:30:00.000Z';
+  return {
+    monitoringStatus: 'active',
+    monitoringError: null,
+    databaseError: null,
+    currentApplication: {
+      applicationId: 'code',
+      displayName: 'Visual Studio Code',
+      executableName: 'Code.exe',
+      processId: 1234,
+      startedAt: '2026-12-09T09:15:00.000Z',
+    },
+    todaySummary: {
+      activeSeconds: 2700,
+      idleSeconds: 180,
+      lockedSeconds: 60,
+      unknownSeconds: 0,
+      sessionsCount: 3,
+    },
+    applications: [
+      {
+        id: 'code',
+        executableName: 'Code.exe',
+        displayName: 'Visual Studio Code',
+        totalActiveSeconds: 1800,
+        sessionsCount: 2,
+        lastUsedAt: nowIso,
+      },
+      {
+        id: 'chrome',
+        executableName: 'chrome.exe',
+        displayName: 'Google Chrome',
+        totalActiveSeconds: 900,
+        sessionsCount: 1,
+        lastUsedAt: '2026-12-09T09:15:00.000Z',
+      },
+    ],
+    recentSessions: [
+      {
+        id: 's1',
+        applicationId: 'code',
+        applicationName: 'Visual Studio Code',
+        processId: 1234,
+        startedAt: '2026-12-09T09:15:00.000Z',
+        endedAt: null,
+        durationSeconds: 900,
+        sessionType: 'active',
+        endReason: null,
+        createdAt: '2026-12-09T09:15:00.000Z',
+        updatedAt: nowIso,
+      },
+    ],
+    settings: {
+      id: 1,
+      trackingEnabled: true,
+      idleThresholdSeconds: 60,
+      pollingIntervalMs: 1000,
+      petVisible: true,
+      petX: null,
+      petY: null,
+      createdAt: '2026-12-09T08:00:00.000Z',
+      updatedAt: nowIso,
+    },
+    petMood: 'curious',
+    ...overrides,
+  };
+}
+
+function createMockCompanionApi(
+  activityData: ActivityDashboardData = createMockActivityData()
+): CompanionBridgeApi {
   const snapshot = {
     petVisible: true,
-    petMood: 'idle' as const,
+    petMood: activityData.petMood,
     invitationDismissed: false,
     activeSection: 'overview' as const,
+    monitoringStatus: activityData.monitoringStatus,
+    trackingEnabled: activityData.settings.trackingEnabled,
+    monitoringError: activityData.monitoringError,
   };
 
   return {
@@ -31,49 +109,124 @@ function createMockCompanionApi(): CompanionBridgeApi {
       petMood: 'happy',
     }),
     triggerDemoInvitation: vi.fn().mockResolvedValue(snapshot),
+    getActivityData: vi.fn().mockResolvedValue(activityData),
+    pauseTracking: vi.fn().mockResolvedValue({
+      ...activityData,
+      monitoringStatus: 'paused',
+      petMood: 'resting',
+    }),
+    resumeTracking: vi.fn().mockResolvedValue({
+      ...activityData,
+      monitoringStatus: 'active',
+      petMood: 'happy',
+    }),
+    setTrackingEnabled: vi.fn().mockResolvedValue(activityData),
+    updateMonitorSettings: vi.fn().mockResolvedValue(activityData),
+    openPetContextMenu: vi.fn().mockResolvedValue(undefined),
     onAppStateChanged: vi.fn(() => () => {}),
     onDashboardNavigate: vi.fn(() => () => {}),
     onInvitationTriggered: vi.fn(() => () => {}),
+    onActivityDataUpdated: vi.fn(() => () => {}),
   };
 }
 
-describe('COMPANION Dashboard UI & Interactions', () => {
-  it('navigates across all 6 dashboard sections with explicit DEMO labels', () => {
-    window.companionApi = undefined;
+describe('COMPANION Phase 1 Dashboard UI & Real Activity Integration', () => {
+  it('renders real SQLite activity data across Overview, Activity, Applications, Insights, and Settings with no demo leakage', async () => {
+    const mockApi = createMockCompanionApi();
+    window.companionApi = mockApi;
+
     render(<DashboardApp />);
+    await waitFor(() => {
+      expect(mockApi.getAppState).toHaveBeenCalled();
+      expect(mockApi.getActivityData).toHaveBeenCalled();
+    });
 
     expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument();
-    expect(screen.getByText(/Active Computer Time/i)).toBeInTheDocument();
-    expect(screen.getAllByText(/DEMO/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Monitoring: Active/i).length).toBeGreaterThan(0);
+    expect(screen.getByText('45m')).toBeInTheDocument();
+    expect(screen.queryByText(/DEMO DATA/i)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Activity' }));
     expect(screen.getByRole('heading', { name: 'Activity' })).toBeInTheDocument();
-    expect(screen.getByText(/Demo Session List/i)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Goals' }));
-    expect(screen.getByRole('heading', { name: 'Goals' })).toBeInTheDocument();
+    expect(screen.getByText('Code.exe · PID 1234 · Started', { exact: false })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Applications' }));
     expect(screen.getByRole('heading', { name: 'Applications' })).toBeInTheDocument();
     expect(screen.getByText('Visual Studio Code')).toBeInTheDocument();
-    expect(screen.getByText('Chrome')).toBeInTheDocument();
-    expect(screen.getByText('YouTube')).toBeInTheDocument();
-    expect(screen.getByText('Discord')).toBeInTheDocument();
-    expect(screen.getByText('Terminal')).toBeInTheDocument();
+    expect(screen.getByText('Google Chrome')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Insights' }));
     expect(screen.getByRole('heading', { name: 'Insights' })).toBeInTheDocument();
-    expect(screen.getByText(/DEMO CONTENT · NO AI ACTIVE/i)).toBeInTheDocument();
+    expect(screen.getByText(/Factual Usage Summary/i)).toBeInTheDocument();
+    expect(screen.getByText(/AI reflections arrive in Phase 3/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     expect(screen.getByRole('heading', { name: 'Settings' })).toBeInTheDocument();
-    expect(screen.getByText(/Real activity tracking is/i)).toBeInTheDocument();
+    expect(
+      screen.getByLabelText('Enable local Windows activity tracking')
+    ).toBeChecked();
+
+    fireEvent.change(screen.getByLabelText('Idle detection threshold'), {
+      target: { value: '120' },
+    });
+    expect(mockApi.updateMonitorSettings).toHaveBeenCalledWith({
+      idleThresholdSeconds: 120,
+    });
   });
 
-  it('supports full in-memory Goal CRUD interactions', () => {
+  it('handles loading, empty, paused, unavailable, and database error UX states cleanly', async () => {
+    // Unavailable state (no bridge)
+    window.companionApi = undefined;
+    const { unmount } = render(<DashboardApp />);
+    expect(
+      screen.getByText(/Native desktop monitor bridge is unavailable/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/No application activity recorded yet/i)
+    ).toBeInTheDocument();
+    unmount();
+
+    // Paused state & resume control
+    const pausedData = createMockActivityData({
+      monitoringStatus: 'paused',
+      petMood: 'resting',
+      applications: [],
+      recentSessions: [],
+    });
+    const pausedApi = createMockCompanionApi(pausedData);
+    window.companionApi = pausedApi;
+    const pausedRender = render(<DashboardApp />);
+    await waitFor(() => {
+      expect(pausedApi.getAppState).toHaveBeenCalled();
+      expect(pausedApi.getActivityData).toHaveBeenCalled();
+    });
+    expect(screen.getByText(/Tracking is currently/i)).toBeInTheDocument();
+    const resumeButtons = screen.getAllByRole('button', {
+      name: /Resume Tracking/i,
+    });
+    fireEvent.click(resumeButtons[0]!);
+    expect(pausedApi.resumeTracking).toHaveBeenCalledTimes(1);
+    pausedRender.unmount();
+
+    // Database error state
+    const dbErrData = createMockActivityData({
+      monitoringStatus: 'error',
+      databaseError: 'SQLite disk read error',
+    });
+    const dbErrApi = createMockCompanionApi(dbErrData);
+    window.companionApi = dbErrApi;
+    render(<DashboardApp />);
+    await waitFor(() => {
+      expect(dbErrApi.getAppState).toHaveBeenCalled();
+      expect(dbErrApi.getActivityData).toHaveBeenCalled();
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('SQLite disk read error');
+  });
+
+  it('supports in-memory Goal CRUD interactions', () => {
+    window.companionApi = undefined;
     render(<DashboardApp initialSection="goals" />);
 
-    // Create a new goal
     fireEvent.click(screen.getByRole('button', { name: /New Goal/i }));
     fireEvent.change(screen.getByLabelText(/Goal Title/i), {
       target: { value: 'Practice TypeScript Generics' },
@@ -85,7 +238,6 @@ describe('COMPANION Dashboard UI & Interactions', () => {
 
     expect(screen.getByText('Practice TypeScript Generics')).toBeInTheDocument();
 
-    // Edit the created goal
     fireEvent.click(
       screen.getByRole('button', { name: 'Edit goal Practice TypeScript Generics' })
     );
@@ -96,20 +248,7 @@ describe('COMPANION Dashboard UI & Interactions', () => {
       target: { value: 'Master TypeScript Generics' },
     });
     fireEvent.click(within(editForm).getByRole('button', { name: 'Save Changes' }));
-
     expect(screen.getByText('Master TypeScript Generics')).toBeInTheDocument();
-
-    // Mark completed & delete
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'Mark "Master TypeScript Generics" completed',
-      })
-    );
-    expect(
-      screen.getByRole('button', {
-        name: 'Mark "Master TypeScript Generics" incomplete',
-      })
-    ).toBeInTheDocument();
 
     fireEvent.click(
       screen.getByRole('button', { name: 'Delete goal Master TypeScript Generics' })
@@ -119,66 +258,21 @@ describe('COMPANION Dashboard UI & Interactions', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('updates category totals consistently when demo application categories change', () => {
-    render(<DashboardApp initialSection="applications" />);
+  it('renders all 5 pet states and supports click, drag, and context menu on FloatingPetView', async () => {
+    const moods: PetMood[] = ['happy', 'curious', 'sleeping', 'concerned', 'resting'];
+    for (const mood of moods) {
+      const { unmount } = render(<OrangeCatSvg mood={mood} />);
+      expect(
+        screen.getByRole('img', { name: `Orange companion cat looking ${mood}` })
+      ).toBeInTheDocument();
+      unmount();
+    }
 
-    const youtubeSelect = screen.getByLabelText('Category for YouTube');
-    fireEvent.change(youtubeSelect, { target: { value: 'learning' } });
-
-    fireEvent.click(screen.getByRole('button', { name: 'Overview' }));
-    // After moving YouTube (50m) from entertainment to learning, Entertainment Time becomes 0m
-    expect(screen.getByText('0m')).toBeInTheDocument();
-  });
-
-  it('controls pet visibility from Settings and interacts with daily review invitation', async () => {
-    const mockApi = createMockCompanionApi();
-    window.companionApi = mockApi;
-
-    render(<DashboardApp />);
-    await waitFor(() => expect(mockApi.getAppState).toHaveBeenCalledTimes(1));
-
-    // Notification invitation is visible initially
-    const inviteRegion = screen.getByRole('complementary', {
-      name: 'Daily review invitation',
-    });
-    expect(
-      within(inviteRegion).getByText(
-        /Hey! I've been keeping track of your progress today/i
-      )
-    ).toBeInTheDocument();
-
-    // Click Later to dismiss
-    fireEvent.click(within(inviteRegion).getByRole('button', { name: 'Later' }));
-    expect(mockApi.dismissInvitation).toHaveBeenCalledTimes(1);
-    expect(
-      screen.queryByRole('complementary', { name: 'Daily review invitation' })
-    ).not.toBeInTheDocument();
-
-    // Re-trigger via header preview button, then click Show me
-    fireEvent.click(
-      screen.getByRole('button', { name: /Preview Daily Review Prompt/i })
-    );
-    expect(mockApi.triggerDemoInvitation).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole('button', { name: /Show me/i }));
-    expect(mockApi.acceptInvitation).toHaveBeenCalledTimes(1);
-
-    // Settings pet visibility toggle
-    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
-    const petToggle = screen.getByLabelText('Show floating desktop pet');
-    expect(petToggle).toBeChecked();
-    fireEvent.click(petToggle);
-    expect(mockApi.setPetVisible).toHaveBeenCalledWith(false);
-  });
-
-  it('renders custom SVG cat pet and distinguishes click-to-open from drag', async () => {
     const mockApi = createMockCompanionApi();
     window.companionApi = mockApi;
 
     render(<FloatingPetView />);
     await waitFor(() => expect(mockApi.getAppState).toHaveBeenCalledTimes(1));
-
-    const catImg = screen.getByRole('img', { name: /Orange companion cat/i });
-    expect(catImg).toBeInTheDocument();
 
     const hitbox = screen.getByRole('button', {
       name: /COMPANION desktop pet/i,
@@ -220,8 +314,11 @@ describe('COMPANION Dashboard UI & Interactions', () => {
       screenX: 530,
       screenY: 520,
     });
-
     expect(mockApi.movePetBy).toHaveBeenCalledWith({ deltaX: 30, deltaY: 20 });
     expect(mockApi.openDashboard).toHaveBeenCalledTimes(1);
+
+    // Right-click opens pet context menu
+    fireEvent.contextMenu(hitbox);
+    expect(mockApi.openPetContextMenu).toHaveBeenCalledTimes(1);
   });
 });

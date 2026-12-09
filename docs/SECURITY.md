@@ -1,7 +1,7 @@
-# COMPANION — Security & Privacy Architecture
+# COMPANION — Security & Privacy Architecture (Phase 1)
 
 ## 1. Electron Security Configuration
-Every `BrowserWindow` created in `src/main/windows/` enforces the following hardened `webPreferences`:
+Every `BrowserWindow` created in `src/main/windows/` enforces:
 
 | Setting | Value | Rationale |
 | --- | --- | --- |
@@ -11,40 +11,23 @@ Every `BrowserWindow` created in `src/main/windows/` enforces the following hard
 | `webSecurity` | `true` | Enforces same-origin policy and web security checks. |
 | `allowRunningInsecureContent` | `false` | Blocks mixed HTTP content inside HTTPS/file contexts. |
 
-### Preload Sandboxing Note
-Because `sandbox: true` restricts preload scripts from calling `require()` on relative local modules, `scripts/build-electron.mjs` bundles `src/preload/index.ts` and `src/preload/api.ts` into a single CommonJS output (`dist/preload/index.js`) with only `electron` marked external.
-
-### Exceptions
-**None.** Phase 0 has zero exceptions to `contextIsolation`, `nodeIntegration`, or `sandbox`.
+- Renderer processes **never** have direct access to SQLite, filesystem APIs, `child_process`, or Windows APIs. All SQLite queries and Rust sidecar spawning occur exclusively in the Electron main process.
 
 ---
 
-## 2. Navigation & Popup Restrictions
-- `webContents.setWindowOpenHandler(() => ({ action: 'deny' }))` prevents any `window.open()` or `target="_blank"` popups inside Electron windows.
-- `will-navigate` listeners block navigation away from the local Vite dev server (`http://localhost:5173`) in dev mode or local `file://` renderer pages in production.
+## 2. Navigation, CSP & IPC Validation
+- `setWindowOpenHandler(() => ({ action: 'deny' }))` and `will-navigate` guards block arbitrary popups and external URLs.
+- Production HTML enforces `script-src 'self'`, `object-src 'none'`, `base-uri 'self'`, and `frame-ancestors 'none'`.
+- All IPC handlers in `src/main/ipc/index.ts` check `event.senderFrame?.url` against `isAllowedNavigationUrl` and validate payloads with `isValidNavSection`, `isValidBoolean`, `isValidPetMoveDelta`, `isValidPetMood`, and `isValidMonitorSettingsUpdate`.
+- All Rust sidecar JSON Lines events are validated by `parseSidecarEventLine` (`protocol_version === 1`, valid ISO-8601 timestamp, schema checks per event type). Malformed lines are safely rejected.
 
 ---
 
-## 3. Content Security Policy (CSP)
-Both `src/renderer/index.html` and `src/renderer/pet.html` include meta CSP headers, and the main process additionally attaches response headers via `session.defaultSession.webRequest.onHeadersReceived` for production file/local responses:
-- Production CSP:
-  `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`
-- Development CSP (when `VITE_DEV_SERVER_URL` is active): permits `'unsafe-inline'` / `http://localhost:5173` / `ws://localhost:5173` solely for Vite React refresh and HMR.
-
----
-
-## 4. IPC Validation
-All IPC channels are declared in `src/shared/ipc.ts` and validated in `src/main/ipc/index.ts`:
-- Channel names are closed string unions (`IpcChannel`).
-- Every handler checks `event.senderFrame?.url` against `isAllowedNavigationUrl` and validates input arguments at runtime (`isValidNavSection`, `isValidBoolean`, `isValidPetMoveDelta`, `isValidPetMood`) before mutating window state.
-- Raw `ipcRenderer` is never exposed to the renderer; only explicit, narrow async/event methods are exposed on `window.companionApi`.
-
----
-
-## 5. Privacy Guarantees
-COMPANION strictly forbids:
-- Keystroke logging or input monitoring.
-- Screen captures or screenshot storage.
-- Clipboard inspection or history capture.
-- Reading private messages, emails, or document contents.
-- Covert telemetry or network calls (Phase 0 performs **zero** network telemetry or persistence).
+## 3. Privacy Guarantees (Non-Negotiable)
+COMPANION **never** collects:
+- Keystrokes or input buffers.
+- Screenshots or screen pixel buffers.
+- Clipboard contents or clipboard history.
+- Passwords, private messages, emails, or document bodies.
+- Window titles or full browser URLs (omitted in Phase 1).
+- Cloud telemetry or external uploads (100% local SQLite storage in `companion.db`).

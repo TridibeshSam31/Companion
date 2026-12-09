@@ -51,18 +51,22 @@ export interface PetWindowOptions {
   preloadPath: string;
   petHtmlPath: string;
   devServerUrl?: string;
+  initialPosition?: { x: number | null; y: number | null };
+  initialVisible?: boolean;
   BrowserWindowCtor?: typeof ElectronBrowserWindow;
   screenApi?: Pick<typeof electronScreen, 'getPrimaryDisplay' | 'getDisplayMatching'>;
   onVisibilityChanged?: (visible: boolean) => void;
+  onPositionChanged?: (position: PetPosition) => void;
 }
 
 export class PetWindowManager {
   private window: ElectronBrowserWindow | null = null;
-  private visible = true;
+  private visible: boolean;
   private readonly options: PetWindowOptions;
 
   constructor(options: PetWindowOptions) {
     this.options = options;
+    this.visible = options.initialVisible ?? true;
   }
 
   public getWindow(): ElectronBrowserWindow | null {
@@ -88,7 +92,27 @@ export class PetWindowManager {
 
     const screenApi = this.options.screenApi ?? electronScreen;
     const primaryWorkArea = screenApi.getPrimaryDisplay().workArea;
-    const initialPos = getDefaultPetPosition(primaryWorkArea);
+    let initialPos = getDefaultPetPosition(primaryWorkArea);
+
+    if (
+      typeof this.options.initialPosition?.x === 'number' &&
+      typeof this.options.initialPosition?.y === 'number'
+    ) {
+      const targetRect: Rectangle = {
+        x: this.options.initialPosition.x,
+        y: this.options.initialPosition.y,
+        width: PET_WINDOW_WIDTH,
+        height: PET_WINDOW_HEIGHT,
+      };
+      const display = screenApi.getDisplayMatching(targetRect);
+      initialPos = clampPetPosition(
+        targetRect.x,
+        targetRect.y,
+        PET_WINDOW_WIDTH,
+        PET_WINDOW_HEIGHT,
+        display.workArea
+      );
+    }
 
     const WindowCtor = this.options.BrowserWindowCtor ?? ElectronBrowserWindow;
     const win = new WindowCtor({
@@ -186,6 +210,7 @@ export class PetWindowManager {
     );
 
     win.setPosition(clamped.x, clamped.y, false);
+    this.options.onPositionChanged?.(clamped);
     return clamped;
   }
 

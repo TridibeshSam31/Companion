@@ -1,8 +1,13 @@
-import type { CompanionAppStateSnapshot, NavSection, PetMood } from '@shared/types';
+import type {
+  CompanionAppStateSnapshot,
+  MonitoringStatus,
+  NavSection,
+  PetMood,
+} from '@shared/types';
 
 export class NotificationCoordinator {
   private invitationDismissed = false;
-  private petMood: PetMood = 'idle';
+  private petMood: PetMood = 'resting';
   private activeSection: NavSection = 'overview';
 
   public isInvitationDismissed(): boolean {
@@ -40,12 +45,20 @@ export class NotificationCoordinator {
     this.activeSection = section;
   }
 
-  public toSnapshot(petVisible: boolean): CompanionAppStateSnapshot {
+  public toSnapshot(
+    petVisible: boolean,
+    monitoringStatus: MonitoringStatus = 'paused',
+    trackingEnabled = true,
+    monitoringError: string | null = null
+  ): CompanionAppStateSnapshot {
     return {
       petVisible,
       petMood: this.petMood,
       invitationDismissed: this.invitationDismissed,
       activeSection: this.activeSection,
+      monitoringStatus,
+      trackingEnabled,
+      monitoringError,
     };
   }
 }

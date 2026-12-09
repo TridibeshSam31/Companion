@@ -1,25 +1,24 @@
 # COMPANION — Phase Roadmap
 
-> **Status:** Only **Phase 0** is implemented in this repository. Phases 1–4 are planning specifications and must **not** be started without explicit approval.
+> **Status:** **Phase 0 and Phase 1** are implemented in this repository. Phases 2–4 are planning specifications and must **not** be started without explicit approval.
 
 ---
 
-## Phase 0 — Desktop Foundation & Interactive Prototype (CURRENT)
+## Phase 0 — Desktop Foundation & Interactive Prototype (COMPLETED)
 - Hardened Electron dual-window architecture (Floating Pet + Singleton Dashboard).
 - System tray integration and display-boundary clamping on Windows.
-- Custom animated SVG/CSS orange cat pet with mood states.
-- Full 6-section React + Tailwind dashboard (`Overview`, `Activity`, `Goals`, `Applications`, `Insights`, `Settings`).
-- Centralized, explicitly labeled `DEMO` data layer and in-memory Goal CRUD / category overrides.
+- Custom animated SVG/CSS orange cat pet and 6-section React + Tailwind dashboard.
 - Daily review invitation interaction UI (`Show me` / `Later`).
-- Automated test suite, strict TypeScript checks, ESLint, and production build.
 
 ---
 
-## Phase 1 — Local Persistence & Opt-In Windows Activity Intelligence (FUTURE)
-- Introduce local SQLite persistence (goals, user settings, app category rules, daily summaries).
-- Introduce a lightweight native Windows foreground-window collector (e.g., Rust sidecar) strictly adhering to privacy rules (window title/process metadata only when opted in; **no** keylogging, screenshots, clipboard, or content capture).
-- Enforce privacy controls: pause/resume tracking, app/title exclusion rules, and local data deletion.
-- Replace in-memory goal CRUD with persisted goal tracking against measured active/idle time.
+## Phase 1 — Local Persistence & Windows Activity Intelligence (CURRENT)
+- Native Rust Windows sidecar (`native/activity-monitor/`) detecting foreground executable/PID (`GetForegroundWindow`, `GetWindowThreadProcessId`, `QueryFullProcessImageNameW`), idle state (`GetLastInputInfo`), lock/unlock (`WTSRegisterSessionNotification`), and sleep/wake (`WM_POWERBROADCAST`).
+- Versioned JSON Lines protocol (`protocol_version: 1`) over stdio (`docs/PROTOCOL.md`).
+- Local SQLite persistence (`activity_sessions`, `applications`, `activity_events`, `user_settings`, `schema_migrations`) with versioned migrations and crash recovery.
+- Deterministic `SessionEngine` calculating durations from timestamps without spanning lock/sleep/pause/crash intervals.
+- Enhanced orange cat mascot with 5 states (`happy`, `curious`, `sleeping`, `concerned`, `resting`), persisted position, reduced-motion support, and pet context menu.
+- Live activity dashboard (`Overview`, `Activity`, `Applications`, `Insights`, `Settings`) wired to real SQLite state with pause/resume/threshold controls and full UX states.
 
 ---
 

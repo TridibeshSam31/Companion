@@ -362,7 +362,7 @@ export const DEMO_PET_OBSERVATIONS: readonly PetObservation[] = [
   },
   {
     id: 'obs-3',
-    mood: 'idle',
+    mood: 'resting',
     timestamp: '15:40',
     message:
       'You took steady midday breaks instead of burning out—remember to wrap up your final 15m goal!',

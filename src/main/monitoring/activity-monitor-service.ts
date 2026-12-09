@@ -1,0 +1,466 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import type {
+  ActivityDashboardData,
+  MonitoringStatus,
+  PetMood,
+} from '@shared/types';
+import type { MonitorSettingsUpdate } from '@shared/ipc';
+import { CompanionSqliteDatabase } from '../database/sqlite-database';
+import { PetStateManager } from '../pet/pet-state-manager';
+import {
+  parseSidecarEventLine,
+  serializeControlCommand,
+  type SidecarEvent,
+} from './protocol';
+import { SessionEngine } from './session-engine';
+
+export type SidecarSpawner = (
+  binaryPath: string,
+  args: string[]
+) => ChildProcessWithoutNullStreams;
+
+export interface ActivityMonitorServiceOptions {
+  db: CompanionSqliteDatabase;
+  petStateManager: PetStateManager;
+  sidecarBinaryPath?: string;
+  spawnSidecar?: SidecarSpawner;
+  onDataUpdated?: (data: ActivityDashboardData) => void;
+  now?: () => Date;
+}
+
+export function resolveDefaultSidecarPath(appRootDir: string): string {
+  const packagedPath =
+    typeof process.resourcesPath === 'string'
+      ? resolve(process.resourcesPath, 'bin/companion-activity-monitor.exe')
+      : '';
+  const candidates = [
+    packagedPath,
+    resolve(appRootDir, 'dist/native/companion-activity-monitor.exe'),
+    resolve(
+      appRootDir,
+      'native/activity-monitor/target/x86_64-pc-windows-gnu/release/companion-activity-monitor.exe'
+    ),
+    resolve(
+      appRootDir,
+      'native/activity-monitor/target/release/companion-activity-monitor.exe'
+    ),
+    resolve(
+      appRootDir,
+      'native/activity-monitor/target/x86_64-pc-windows-gnu/debug/companion-activity-monitor.exe'
+    ),
+    resolve(
+      appRootDir,
+      'native/activity-monitor/target/debug/companion-activity-monitor.exe'
+    ),
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return candidates[1] ?? resolve(appRootDir, 'dist/native/companion-activity-monitor.exe');
+}
+
+export function getLocalDayStartIso(date: Date = new Date()): string {
+  const start = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, 0, 0, 0);
+  return start.toISOString();
+}
+
+export class ActivityMonitorService {
+  private readonly db: CompanionSqliteDatabase;
+  private readonly sessionEngine: SessionEngine;
+  private readonly petStateManager: PetStateManager;
+  private readonly sidecarBinaryPath: string;
+  private readonly spawnSidecar: SidecarSpawner;
+  private readonly onDataUpdated?: (data: ActivityDashboardData) => void;
+  private readonly now: () => Date;
+
+  private child: ChildProcessWithoutNullStreams | null = null;
+  private stdoutBuffer = '';
+  private monitoringStatus: MonitoringStatus = 'starting';
+  private monitoringError: string | null = null;
+  private databaseError: string | null = null;
+  private isShuttingDown = false;
+  private shutdownCompleted = false;
+  private restartAttempts = 0;
+  private restartTimer: NodeJS.Timeout | null = null;
+  private isIdle = false;
+  private isLocked = false;
+
+  constructor(options: ActivityMonitorServiceOptions) {
+    this.db = options.db;
+    this.petStateManager = options.petStateManager;
+    this.sessionEngine = new SessionEngine(this.db);
+    this.sidecarBinaryPath =
+      options.sidecarBinaryPath ?? resolveDefaultSidecarPath(process.cwd());
+    this.spawnSidecar =
+      options.spawnSidecar ??
+      ((binaryPath, args) =>
+        spawn(binaryPath, args, {
+          stdio: ['pipe', 'pipe', 'pipe'],
+          windowsHide: true,
+        }));
+    this.onDataUpdated = options.onDataUpdated;
+    this.now = options.now ?? (() => new Date());
+  }
+
+  public getMonitoringStatus(): MonitoringStatus {
+    return this.monitoringStatus;
+  }
+
+  public getMonitoringError(): string | null {
+    return this.monitoringError;
+  }
+
+  public async start(): Promise<ActivityDashboardData> {
+    try {
+      const recoveredCount = this.db.recoverUnfinishedSessions(
+        this.now().toISOString()
+      );
+      if (recoveredCount > 0) {
+        this.monitoringStatus = 'recovering';
+      }
+
+      const settings = this.db.getUserSettings();
+      if (!settings.trackingEnabled) {
+        this.monitoringStatus = 'paused';
+        this.monitoringError = null;
+        this.syncPetState();
+        const data = this.getDashboardData();
+        this.emitUpdate(data);
+        return data;
+      }
+
+      this.startSidecarProcess();
+      const data = this.getDashboardData();
+      this.emitUpdate(data);
+      return data;
+    } catch (error) {
+      this.databaseError = error instanceof Error ? error.message : String(error);
+      this.monitoringStatus = 'error';
+      this.monitoringError = this.databaseError;
+      this.syncPetState();
+      const data = this.getDashboardData();
+      this.emitUpdate(data);
+      return data;
+    }
+  }
+
+  private startSidecarProcess(): void {
+    if (this.child || this.isShuttingDown) {
+      return;
+    }
+
+    if (!existsSync(this.sidecarBinaryPath)) {
+      this.monitoringStatus = 'unavailable';
+      this.monitoringError = `Activity monitor sidecar binary not found at ${this.sidecarBinaryPath}. Build it with "npm run build:rust".`;
+      this.syncPetState();
+      return;
+    }
+
+    const settings = this.db.getUserSettings();
+    this.monitoringStatus = 'starting';
+    this.monitoringError = null;
+    this.stdoutBuffer = '';
+
+    const args = [
+      '--polling-ms',
+      String(settings.pollingIntervalMs),
+      '--idle-seconds',
+      String(settings.idleThresholdSeconds),
+      '--heartbeat-ms',
+      '15000',
+    ];
+
+    try {
+      const proc = this.spawnSidecar(this.sidecarBinaryPath, args);
+      this.child = proc;
+
+      proc.stdout.setEncoding('utf8');
+      proc.stdout.on('data', (chunk: string) => {
+        this.handleStdoutChunk(chunk);
+      });
+
+      proc.stderr.setEncoding('utf8');
+      proc.stderr.on('data', (chunk: string) => {
+        const trimmed = chunk.trim();
+        if (trimmed) {
+          console.warn(`[activity-monitor stderr] ${trimmed}`);
+        }
+      });
+
+      proc.on('error', (err) => {
+        this.child = null;
+        this.monitoringStatus = 'error';
+        this.monitoringError = `Failed to start activity monitor: ${err.message}`;
+        this.syncPetState();
+        this.emitUpdate(this.getDashboardData());
+      });
+
+      proc.on('exit', (code, signal) => {
+        const exitedChild = this.child === proc;
+        if (exitedChild) {
+          this.child = null;
+        }
+        if (this.isShuttingDown) {
+          return;
+        }
+        const settingsNow = this.db.getUserSettings();
+        if (!settingsNow.trackingEnabled || this.monitoringStatus === 'paused') {
+          return;
+        }
+
+        // Unexpected sidecar exit: recover open session and schedule controlled restart.
+        this.db.recoverUnfinishedSessions(this.now().toISOString());
+        this.monitoringStatus = 'error';
+        this.monitoringError = `Activity monitor exited unexpectedly (code=${String(code)}, signal=${String(signal)}).`;
+        this.syncPetState();
+        this.emitUpdate(this.getDashboardData());
+
+        if (this.restartAttempts < 3) {
+          this.restartAttempts += 1;
+          this.restartTimer = setTimeout(() => {
+            this.restartTimer = null;
+            if (!this.isShuttingDown && this.db.getUserSettings().trackingEnabled) {
+              this.monitoringStatus = 'recovering';
+              this.startSidecarProcess();
+              this.emitUpdate(this.getDashboardData());
+            }
+          }, 1500 * this.restartAttempts);
+        }
+      });
+    } catch (error) {
+      this.child = null;
+      this.monitoringStatus = 'error';
+      this.monitoringError =
+        error instanceof Error ? error.message : String(error);
+      this.syncPetState();
+    }
+  }
+
+  public handleStdoutChunk(chunk: string): void {
+    this.stdoutBuffer += chunk;
+    const lines = this.stdoutBuffer.split(/\r?\n/);
+    this.stdoutBuffer = lines.pop() ?? '';
+
+    for (const line of lines) {
+      if (!line.trim()) {
+        continue;
+      }
+      const parsed = parseSidecarEventLine(line);
+      if (!parsed.ok) {
+        console.warn(`[ActivityMonitorService] Ignored invalid sidecar line: ${parsed.error}`);
+        continue;
+      }
+      this.ingestEvent(parsed.event);
+    }
+  }
+
+  public ingestEvent(event: SidecarEvent): void {
+    const changed = this.sessionEngine.processEvent(event);
+
+    switch (event.type) {
+      case 'monitor_started':
+        this.monitoringStatus = this.sessionEngine.isPaused() ? 'paused' : 'active';
+        this.monitoringError = null;
+        this.restartAttempts = 0;
+        break;
+      case 'foreground_changed':
+        this.isIdle = false;
+        this.isLocked = false;
+        if (!this.sessionEngine.isPaused()) {
+          this.monitoringStatus = 'active';
+        }
+        break;
+      case 'idle_started':
+        this.isIdle = true;
+        break;
+      case 'idle_ended':
+        this.isIdle = false;
+        break;
+      case 'workstation_locked':
+        this.isLocked = true;
+        break;
+      case 'workstation_unlocked':
+        this.isLocked = false;
+        break;
+      case 'system_suspended':
+        this.isIdle = false;
+        break;
+      case 'system_resumed':
+        this.isIdle = false;
+        this.isLocked = false;
+        this.petStateManager.triggerWakeUpReaction();
+        break;
+      case 'monitor_error':
+        if (!event.payload.recoverable) {
+          this.monitoringStatus = 'error';
+        }
+        this.monitoringError = event.payload.message;
+        break;
+      case 'heartbeat':
+        if (this.monitoringStatus === 'starting' || this.monitoringStatus === 'recovering') {
+          this.monitoringStatus = 'active';
+        }
+        this.restartAttempts = 0;
+        break;
+    }
+
+    this.syncPetState();
+    if (changed || event.type === 'monitor_started' || event.type === 'monitor_error') {
+      this.emitUpdate(this.getDashboardData());
+    }
+  }
+
+  private sendCommandToSidecar(cmd: Parameters<typeof serializeControlCommand>[0]): void {
+    if (!this.child || this.child.killed || !this.child.stdin.writable) {
+      return;
+    }
+    try {
+      this.child.stdin.write(serializeControlCommand(cmd));
+    } catch (error) {
+      console.warn('[ActivityMonitorService] Failed writing command to sidecar:', error);
+    }
+  }
+
+  public pause(): ActivityDashboardData {
+    this.sessionEngine.pause(this.now().toISOString());
+    this.sendCommandToSidecar({ protocol_version: 1, command: 'pause' });
+    this.monitoringStatus = 'paused';
+    this.isIdle = false;
+    this.syncPetState();
+    const data = this.getDashboardData();
+    this.emitUpdate(data);
+    return data;
+  }
+
+  public resume(): ActivityDashboardData {
+    const settings = this.db.getUserSettings();
+    if (!settings.trackingEnabled) {
+      this.db.updateUserSettings({ trackingEnabled: true });
+    }
+    this.sessionEngine.resume();
+    this.isIdle = false;
+    this.isLocked = false;
+    if (this.child) {
+      this.sendCommandToSidecar({ protocol_version: 1, command: 'resume' });
+      this.monitoringStatus = 'active';
+    } else {
+      this.startSidecarProcess();
+    }
+    this.petStateManager.triggerWakeUpReaction();
+    this.syncPetState();
+    const data = this.getDashboardData();
+    this.emitUpdate(data);
+    return data;
+  }
+
+  public setTrackingEnabled(enabled: boolean): ActivityDashboardData {
+    this.db.updateUserSettings({ trackingEnabled: enabled });
+    if (enabled) {
+      return this.resume();
+    }
+    return this.pause();
+  }
+
+  public updateMonitorSettings(update: MonitorSettingsUpdate): ActivityDashboardData {
+    const next = this.db.updateUserSettings({
+      idleThresholdSeconds: update.idleThresholdSeconds,
+      pollingIntervalMs: update.pollingIntervalMs,
+    });
+    this.sendCommandToSidecar({
+      protocol_version: 1,
+      command: 'update_config',
+      idle_threshold_seconds: next.idleThresholdSeconds,
+      polling_interval_ms: next.pollingIntervalMs,
+    });
+    const data = this.getDashboardData();
+    this.emitUpdate(data);
+    return data;
+  }
+
+  private syncPetState(): PetMood {
+    const settings = this.db.getUserSettings();
+    return this.petStateManager.syncFromMonitoring({
+      monitoringStatus: this.monitoringStatus,
+      trackingEnabled: settings.trackingEnabled,
+      isUserIdle: this.isIdle,
+      isWorkstationLocked: this.isLocked,
+    });
+  }
+
+  public getDashboardData(): ActivityDashboardData {
+    const nowDate = this.now();
+    const nowIso = nowDate.toISOString();
+    const dayStartIso = getLocalDayStartIso(nowDate);
+
+    const settings = this.db.getUserSettings();
+    const todaySummary = this.db.getTodaySummary(dayStartIso, nowIso);
+    const applications = this.db.getApplicationsSummary(dayStartIso, nowIso);
+    const recentSessions = this.db.getRecentSessions(40, nowIso);
+    const currentApplication =
+      this.monitoringStatus === 'active'
+        ? this.db.getCurrentOpenForeground()
+        : null;
+
+    return {
+      monitoringStatus: this.monitoringStatus,
+      monitoringError: this.monitoringError,
+      databaseError: this.databaseError,
+      currentApplication,
+      todaySummary,
+      applications,
+      recentSessions,
+      settings,
+      petMood: this.petStateManager.getMood(),
+    };
+  }
+
+  private emitUpdate(data: ActivityDashboardData): void {
+    this.onDataUpdated?.(data);
+  }
+
+  public shutdown(): void {
+    if (this.shutdownCompleted) {
+      return;
+    }
+    this.shutdownCompleted = true;
+    this.isShuttingDown = true;
+
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
+
+    try {
+      this.sessionEngine.shutdown(this.now().toISOString());
+    } catch (error) {
+      console.error('[ActivityMonitorService] Error closing sessions on shutdown:', error);
+    }
+
+    if (this.child) {
+      const proc = this.child;
+      this.sendCommandToSidecar({ protocol_version: 1, command: 'shutdown' });
+      this.child = null;
+      try {
+        proc.stdin.end();
+      } catch {
+        // Ignore stream close errors on shutdown.
+      }
+      setTimeout(() => {
+        if (!proc.killed) {
+          proc.kill();
+        }
+      }, 400);
+    }
+
+    try {
+      this.db.close();
+    } catch (error) {
+      console.error('[ActivityMonitorService] Error closing database on shutdown:', error);
+    }
+  }
+}

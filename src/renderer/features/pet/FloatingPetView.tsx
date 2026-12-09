@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { PetMood } from '@shared/types';
+import type { MonitoringStatus, PetMood } from '@shared/types';
 import { OrangeCatSvg } from './OrangeCatSvg';
 
 const DRAG_THRESHOLD_PX = 5;
 
 export const FloatingPetView: React.FC = () => {
-  const [mood, setMood] = useState<PetMood>('idle');
+  const [mood, setMood] = useState<PetMood>('resting');
+  const [monitoringStatus, setMonitoringStatus] =
+    useState<MonitoringStatus>('starting');
   const [hovered, setHovered] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -26,11 +28,13 @@ export const FloatingPetView: React.FC = () => {
     void api.getAppState().then((snapshot) => {
       if (!cancelled) {
         setMood(snapshot.petMood);
+        setMonitoringStatus(snapshot.monitoringStatus);
       }
     });
 
     const unsub = api.onAppStateChanged((snapshot) => {
       setMood(snapshot.petMood);
+      setMonitoringStatus(snapshot.monitoringStatus);
     });
 
     return () => {
@@ -97,6 +101,11 @@ export const FloatingPetView: React.FC = () => {
     }
   };
 
+  const handleContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    void window.companionApi?.openPetContextMenu();
+  };
+
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
@@ -104,26 +113,38 @@ export const FloatingPetView: React.FC = () => {
     }
   };
 
+  const statusText =
+    monitoringStatus === 'active'
+      ? 'Tracking active'
+      : monitoringStatus === 'paused'
+        ? 'Paused'
+        : monitoringStatus === 'error' || monitoringStatus === 'unavailable'
+          ? 'Monitor attention'
+          : 'Starting...';
+
   return (
     <div
       className="flex h-full w-full flex-col items-center justify-end pb-2"
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
+      onContextMenu={handleContextMenu}
     >
-      {/* Subtle floating tooltip when hovered */}
+      {/* Subtle unobtrusive hover tooltip */}
       <div
         className={`pointer-events-none mb-1 rounded-full border border-orange-500/35 bg-surface-900/95 px-2.5 py-0.5 text-[10px] font-medium text-orange-200 shadow-lg transition-all duration-200 ${
-          hovered && !isDragging ? 'translate-y-0 opacity-100' : 'translate-y-1 opacity-0'
+          hovered && !isDragging
+            ? 'translate-y-0 opacity-100'
+            : 'translate-y-1 opacity-0'
         }`}
       >
-        Click to open · Drag
+        {statusText} · Click · Right-click
       </div>
 
       {/* Interactive pet hitbox */}
       <div
         role="button"
         tabIndex={0}
-        aria-label="COMPANION desktop pet. Click to open dashboard or drag to reposition."
+        aria-label="COMPANION desktop pet. Click to open dashboard, drag to move, or right-click for quick actions."
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -133,7 +154,7 @@ export const FloatingPetView: React.FC = () => {
           isDragging ? 'cursor-grabbing scale-105' : 'cursor-pointer hover:scale-[1.03]'
         }`}
       >
-        <OrangeCatSvg mood={mood} size={136} />
+        <OrangeCatSvg mood={mood} hovered={hovered} size={136} />
       </div>
     </div>
   );

@@ -2,10 +2,11 @@ import React from 'react';
 import {
   Activity,
   AppWindow,
-  BellRing,
   Eye,
   EyeOff,
   LayoutDashboard,
+  PauseCircle,
+  PlayCircle,
   Settings,
   Sparkles,
   Target,
@@ -13,26 +14,65 @@ import {
 import type { NavSection, PetMood } from '@shared/types';
 import { useCompanionState } from '@renderer/app/CompanionStateContext';
 import { OrangeCatSvg } from '@renderer/features/pet/OrangeCatSvg';
-import { DemoBadge } from '@renderer/components/Badge';
-import { DemoNoticeBanner } from '@renderer/components/DemoNoticeBanner';
+import {
+  ActivityStateBanner,
+  MonitoringStatusPill,
+} from '@renderer/components/StatusViews';
 import { DailyReviewInvitation } from '@renderer/components/DailyReviewInvitation';
 
 interface NavItemConfig {
   id: NavSection;
   label: string;
+  description: string;
   icon: React.ComponentType<{ className?: string }>;
 }
 
 const NAV_ITEMS: readonly NavItemConfig[] = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'activity', label: 'Activity', icon: Activity },
-  { id: 'goals', label: 'Goals', icon: Target },
-  { id: 'applications', label: 'Applications', icon: AppWindow },
-  { id: 'insights', label: 'Insights', icon: Sparkles },
-  { id: 'settings', label: 'Settings', icon: Settings },
+  {
+    id: 'overview',
+    label: 'Overview',
+    description: 'Daily activity summary and companion overview',
+    icon: LayoutDashboard,
+  },
+  {
+    id: 'activity',
+    label: 'Activity',
+    description: 'Live foreground tracking, idle & lock timeline',
+    icon: Activity,
+  },
+  {
+    id: 'goals',
+    label: 'Goals',
+    description: 'Personal study and work targets',
+    icon: Target,
+  },
+  {
+    id: 'applications',
+    label: 'Applications',
+    description: 'Applications detected on this Windows PC',
+    icon: AppWindow,
+  },
+  {
+    id: 'insights',
+    label: 'Insights',
+    description: 'Factual local usage highlights',
+    icon: Sparkles,
+  },
+  {
+    id: 'settings',
+    label: 'Settings',
+    description: 'Tracking controls, privacy, and desktop pet preferences',
+    icon: Settings,
+  },
 ];
 
-const MOOD_OPTIONS: readonly PetMood[] = ['idle', 'happy', 'curious', 'sleeping'];
+const MOOD_OPTIONS: readonly PetMood[] = [
+  'happy',
+  'curious',
+  'sleeping',
+  'concerned',
+  'resting',
+];
 
 export interface DashboardLayoutProps {
   children: React.ReactNode;
@@ -46,35 +86,44 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) =>
     setPetVisible,
     petMood,
     setPetMood,
-    invitation,
-    triggerDemoInvitation,
+    activityData,
+    isLoadingActivity,
+    pauseTracking,
+    resumeTracking,
+    refreshActivityData,
   } = useCompanionState();
 
-  const currentNav = NAV_ITEMS.find((item) => item.id === activeSection) ?? NAV_ITEMS[0]!;
+  const currentNav =
+    NAV_ITEMS.find((item) => item.id === activeSection) ?? NAV_ITEMS[0]!;
+
+  const isTrackingActive = activityData.monitoringStatus === 'active';
+  const canToggleTracking =
+    activityData.monitoringStatus === 'active' ||
+    activityData.monitoringStatus === 'paused';
 
   return (
     <div className="flex min-h-screen bg-surface-950 text-slate-100">
-      {/* Ambient cozy radial glow */}
+      {/* Subtle ambient warmth */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_top_right,rgba(249,115,22,0.09),transparent_45%),radial-gradient(circle_at_bottom_left,rgba(56,189,248,0.05),transparent_40%)]"
+        className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_top_right,rgba(249,115,22,0.07),transparent_45%)]"
       />
 
       {/* Sidebar */}
       <aside className="relative z-10 flex w-64 shrink-0 flex-col justify-between border-r border-white/10 bg-surface-900/95 px-4 py-5">
         <div>
-          {/* Brand header */}
+          {/* Product Branding */}
           <div className="mb-6 flex items-center gap-3 px-2">
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-orange-500/30 bg-surface-950 shadow-glow">
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-orange-500/25 bg-surface-950">
               <OrangeCatSvg mood={petMood} size={38} />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-bold tracking-wide text-white">
-                  COMPANION
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-400">Phase 0 · Desktop Preview</p>
+              <span className="block text-sm font-bold tracking-wide text-white">
+                COMPANION
+              </span>
+              <p className="text-[11px] text-slate-400">
+                Local-First Windows Pet
+              </p>
             </div>
           </div>
 
@@ -91,12 +140,12 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) =>
                   aria-current={isActive ? 'page' : undefined}
                   className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-orange-400/60 ${
                     isActive
-                      ? 'border border-orange-500/30 bg-gradient-to-r from-orange-500/20 to-amber-500/10 text-orange-200 shadow-sm'
+                      ? 'border border-orange-500/30 bg-orange-500/15 text-orange-200'
                       : 'border border-transparent text-slate-400 hover:bg-surface-800/80 hover:text-slate-100'
                   }`}
                 >
                   <Icon
-                    className={`h-4 w-4 ${
+                    className={`h-4 w-4 shrink-0 ${
                       isActive ? 'text-orange-400' : 'text-slate-400'
                     }`}
                   />
@@ -108,7 +157,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) =>
         </div>
 
         {/* Bottom Pet Status Widget */}
-        <div className="mt-6 space-y-3 rounded-2xl border border-white/10 bg-surface-950/75 p-3.5">
+        <div className="mt-6 space-y-3 rounded-2xl border border-white/10 bg-surface-950/80 p-3.5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-200">Desktop Pet</span>
             <button
@@ -137,9 +186,9 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) =>
 
           <div>
             <span className="block text-[10px] uppercase tracking-wider text-slate-500">
-              Pet Reaction
+              Pet State
             </span>
-            <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+            <div className="mt-1.5 flex flex-wrap gap-1">
               {MOOD_OPTIONS.map((mood) => (
                 <button
                   key={mood}
@@ -161,28 +210,41 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) =>
 
       {/* Main Content */}
       <div className="relative z-10 flex min-w-0 flex-1 flex-col">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-surface-950/75 px-6 py-4 backdrop-blur-md">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-surface-950/80 px-6 py-4 backdrop-blur-md">
           <div>
             <h1 className="text-lg font-semibold tracking-tight text-white">
               {currentNav.label}
             </h1>
-            <p className="text-xs text-slate-400">
-              Windows-first Productivity &amp; Accountability Companion
-            </p>
+            <p className="text-xs text-slate-400">{currentNav.description}</p>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            {invitation.dismissedForSession && (
+          <div className="flex flex-wrap items-center gap-2.5">
+            <MonitoringStatusPill status={activityData.monitoringStatus} />
+            {canToggleTracking && (
               <button
                 type="button"
-                onClick={triggerDemoInvitation}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-orange-500/30 bg-orange-500/10 px-3 py-1.5 text-xs font-medium text-orange-300 transition hover:bg-orange-500/20 focus:outline-none focus:ring-2 focus:ring-orange-400/60"
+                onClick={() => {
+                  if (isTrackingActive) {
+                    void pauseTracking();
+                  } else {
+                    void resumeTracking();
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-surface-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-orange-500/35 hover:text-orange-200 focus:outline-none focus:ring-2 focus:ring-orange-400/60"
               >
-                <BellRing className="h-3.5 w-3.5" aria-hidden="true" />
-                Preview Daily Review Prompt
+                {isTrackingActive ? (
+                  <>
+                    <PauseCircle className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                    Pause Tracking
+                  </>
+                ) : (
+                  <>
+                    <PlayCircle className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                    Resume Tracking
+                  </>
+                )}
               </button>
             )}
-            <DemoBadge label="PHASE 0 · DEMO" />
           </div>
         </header>
 
@@ -191,7 +253,12 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) =>
             settings.compactDensity ? 'py-4' : 'py-6'
           }`}
         >
-          <DemoNoticeBanner />
+          <ActivityStateBanner
+            data={activityData}
+            isLoading={isLoadingActivity}
+            onResume={() => void resumeTracking()}
+            onRetry={() => void refreshActivityData()}
+          />
           <DailyReviewInvitation />
           {children}
         </main>

@@ -33,7 +33,7 @@ export const DailyReviewInvitation: React.FC = () => {
               {invitation.message}
             </p>
             <p className="mt-0.5 text-xs text-slate-400">
-              Phase 0 interactive invitation UI only — no 10 PM scheduler or live tracking is active.
+              Preview invitation UI — scheduled 10 PM reflection reports arrive in Phase 3.
             </p>
           </div>
         </div>

@@ -19,28 +19,22 @@ Intended audience: **students and developers** seeking a calm, trustworthy, non-
 - Native system tray integration (`Open Dashboard`, `Show Pet`, `Hide Pet`, `Settings`, `Quit`) so the companion feels native to Windows.
 - Display-boundary aware positioning so the floating pet stays within visible monitor work areas.
 
-### Current Phase Boundaries (Phase 0 ONLY)
-**Authorized in Phase 0:**
-- Project architecture, strict TypeScript configuration, Vite + React + Tailwind CSS build setup.
-- Electron main process, secure preload bridge, dual windows, system tray, and IPC validation.
-- Animated floating orange cat pet (SVG/CSS reactions: idle breathing, blinking, tail movement, happy, curious, sleeping).
-- Full dashboard UI (`Overview`, `Activity`, `Goals`, `Applications`, `Insights`, `Settings`).
-- Centralized, explicitly labeled **DEMO / MOCK** data layer.
-- In-memory interactive Goal CRUD and demo application category switching.
-- Daily review invitation notification UI (`Show me` / `Later`).
-- Unit/component tests, typechecks, linting, production build, and documentation.
+### Current Phase Boundaries (Phase 1 Active)
+**Authorized in Phase 1:**
+- Everything in Phase 0, plus:
+- Native Rust Windows activity monitor sidecar (`native/activity-monitor/`) using Win32 foreground/idle/session/power APIs over versioned JSON Lines stdio.
+- Electron `ActivityMonitorService`, deterministic `SessionEngine`, `PetStateManager`, and local SQLite persistence (`sql.js` in `src/main/database/`).
+- Real activity views (`Overview`, `Activity`, `Applications`, `Insights`, `Settings`), tracking pause/resume/threshold controls, pet context menu, and enhanced orange cat states (`happy`, `curious`, `sleeping`, `concerned`, `resting`).
 
-**Strictly Prohibited in Phase 0:**
-- Rust monitoring daemon or native Windows hooks (`SetWinEventHook`, `GetForegroundWindow`, etc.).
-- Real Windows activity collection or process polling.
-- Browser extensions (Chrome/Edge/Firefox).
-- SQLite persistence, PostgreSQL, Redis, cloud services, or background job queues.
-- LLM/AI API integration or real daily report generation.
-- Claiming that demo controls enable real tracking or persistence.
+**Strictly Prohibited in Phase 1 (Future Phases Only):**
+- Chrome/Edge/Firefox browser extensions or browser domain/URL collection.
+- AI/LLM API integration or automated daily reflection synthesis.
+- Cloud backends, authentication, PostgreSQL, Redis, or multi-device sync.
+- Keylogging, window title capture, screenshots, clipboard reading, or private message scraping.
 
 ### Future Roadmap (Summary)
-- **Phase 1:** Local SQLite persistence, real goal storage, settings persistence, and opt-in local Windows foreground window/app tracking (strictly privacy-filtered).
-- **Phase 2:** Browser domain categorization integration (opt-in) and local activity session aggregation.
+- **Phase 1 (Current):** Local SQLite persistence, persisted settings/pet position, and opt-in/pausable local Windows foreground executable/idle/lock/sleep tracking.
+- **Phase 2:** Browser domain categorization integration (opt-in) and goal-to-activity mapping.
 - **Phase 3:** Scheduled 10 PM daily review triggers and opt-in AI/LLM reflection synthesis.
 - **Phase 4:** Installer, auto-update, packaging, and polish for public release.
 

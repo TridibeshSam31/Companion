@@ -1,16 +1,23 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import type {
+  ActivityDashboardData,
   ActivityCategory,
   CompanionAppStateSnapshot,
   DemoSettings,
   GoalItem,
-  MockApplication,
   NavSection,
   NotificationInvitationState,
   PetMood,
 } from '@shared/types';
+import type { MonitorSettingsUpdate } from '@shared/ipc';
 import {
-  INITIAL_DEMO_APPLICATIONS,
   INITIAL_DEMO_GOALS,
   INITIAL_DEMO_SETTINGS,
   INITIAL_NOTIFICATION_INVITATION,
@@ -23,6 +30,40 @@ export interface NewGoalInput {
   notes?: string;
 }
 
+function createEmptyActivityData(status: ActivityDashboardData['monitoringStatus'] = 'unavailable'): ActivityDashboardData {
+  const nowIso = new Date().toISOString();
+  return {
+    monitoringStatus: status,
+    monitoringError:
+      status === 'unavailable'
+        ? 'Native desktop monitor bridge is unavailable outside Electron.'
+        : null,
+    databaseError: null,
+    currentApplication: null,
+    todaySummary: {
+      activeSeconds: 0,
+      idleSeconds: 0,
+      lockedSeconds: 0,
+      unknownSeconds: 0,
+      sessionsCount: 0,
+    },
+    applications: [],
+    recentSessions: [],
+    settings: {
+      id: 1,
+      trackingEnabled: status !== 'unavailable',
+      idleThresholdSeconds: 60,
+      pollingIntervalMs: 1000,
+      petVisible: true,
+      petX: null,
+      petY: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    petMood: status === 'unavailable' ? 'concerned' : 'resting',
+  };
+}
+
 export interface CompanionContextValue {
   activeSection: NavSection;
   setActiveSection: (section: NavSection) => void;
@@ -31,8 +72,6 @@ export interface CompanionContextValue {
   updateGoal: (goalId: string, updates: Partial<Omit<GoalItem, 'id'>>) => void;
   deleteGoal: (goalId: string) => void;
   toggleGoalCompleted: (goalId: string) => void;
-  applications: MockApplication[];
-  updateApplicationCategory: (appId: string, category: ActivityCategory) => void;
   settings: DemoSettings;
   updateSettings: (updates: Partial<DemoSettings>) => void;
   setPetVisible: (visible: boolean) => void;
@@ -42,6 +81,14 @@ export interface CompanionContextValue {
   acceptInvitation: () => void;
   dismissInvitation: () => void;
   triggerDemoInvitation: () => void;
+  // Phase 1 real SQLite + Rust monitoring state
+  activityData: ActivityDashboardData;
+  isLoadingActivity: boolean;
+  refreshActivityData: () => Promise<void>;
+  pauseTracking: () => Promise<void>;
+  resumeTracking: () => Promise<void>;
+  setTrackingEnabled: (enabled: boolean) => Promise<void>;
+  updateMonitorSettings: (update: MonitorSettingsUpdate) => Promise<void>;
 }
 
 const CompanionStateContext = createContext<CompanionContextValue | null>(null);
@@ -59,16 +106,22 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
   const [goals, setGoals] = useState<GoalItem[]>(() =>
     INITIAL_DEMO_GOALS.map((goal) => ({ ...goal }))
   );
-  const [applications, setApplications] = useState<MockApplication[]>(() =>
-    INITIAL_DEMO_APPLICATIONS.map((app) => ({ ...app }))
-  );
   const [settings, setSettings] = useState<DemoSettings>(() => ({
     ...INITIAL_DEMO_SETTINGS,
   }));
-  const [petMood, setPetMoodState] = useState<PetMood>('idle');
+  const [petMood, setPetMoodState] = useState<PetMood>('resting');
   const [invitation, setInvitation] = useState<NotificationInvitationState>(() => ({
     ...INITIAL_NOTIFICATION_INVITATION,
   }));
+
+  const [activityData, setActivityData] = useState<ActivityDashboardData>(() =>
+    createEmptyActivityData(
+      typeof window !== 'undefined' && window.companionApi ? 'starting' : 'unavailable'
+    )
+  );
+  const [isLoadingActivity, setIsLoadingActivity] = useState<boolean>(
+    () => Boolean(typeof window !== 'undefined' && window.companionApi)
+  );
 
   const applyElectronSnapshot = useCallback((snapshot: CompanionAppStateSnapshot) => {
     setSettings((prev) => ({
@@ -81,11 +134,40 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       dismissedForSession: snapshot.invitationDismissed,
       visible: !snapshot.invitationDismissed,
     }));
+    setActivityData((prev) => ({
+      ...prev,
+      monitoringStatus: snapshot.monitoringStatus,
+      monitoringError: snapshot.monitoringError,
+      petMood: snapshot.petMood,
+    }));
+  }, []);
+
+  const refreshActivityData = useCallback(async () => {
+    const api = window.companionApi;
+    if (!api) {
+      setIsLoadingActivity(false);
+      return;
+    }
+    try {
+      const data = await api.getActivityData();
+      setActivityData(data);
+      setPetMoodState(data.petMood);
+    } catch (error) {
+      setActivityData((prev) => ({
+        ...prev,
+        monitoringStatus: 'error',
+        databaseError:
+          error instanceof Error ? error.message : 'Failed to load activity data',
+      }));
+    } finally {
+      setIsLoadingActivity(false);
+    }
   }, []);
 
   useEffect(() => {
     const api = window.companionApi;
     if (!api) {
+      setIsLoadingActivity(false);
       return;
     }
 
@@ -95,6 +177,27 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
         applyElectronSnapshot(snapshot);
       }
     });
+
+    void api
+      .getActivityData()
+      .then((data) => {
+        if (!cancelled) {
+          setActivityData(data);
+          setPetMoodState(data.petMood);
+          setIsLoadingActivity(false);
+        }
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setActivityData((prev) => ({
+            ...prev,
+            monitoringStatus: 'error',
+            databaseError:
+              error instanceof Error ? error.message : 'Failed to load SQLite data',
+          }));
+          setIsLoadingActivity(false);
+        }
+      });
 
     const unsubState = api.onAppStateChanged((snapshot) => {
       applyElectronSnapshot(snapshot);
@@ -112,13 +215,26 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       }));
     });
 
+    const unsubActivity = api.onActivityDataUpdated((data) => {
+      setActivityData(data);
+      setPetMoodState(data.petMood);
+      setIsLoadingActivity(false);
+    });
+
+    // Periodic refresh keeps live elapsed duration of the active interval up to date.
+    const interval = setInterval(() => {
+      void refreshActivityData();
+    }, 5000);
+
     return () => {
       cancelled = true;
+      clearInterval(interval);
       unsubState();
       unsubNav();
       unsubInvite();
+      unsubActivity();
     };
-  }, [applyElectronSnapshot]);
+  }, [applyElectronSnapshot, refreshActivityData]);
 
   const setActiveSection = useCallback((section: NavSection) => {
     setActiveSectionState(section);
@@ -160,7 +276,10 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
           return {
             ...goal,
             ...updates,
-            title: updates.title !== undefined ? updates.title.trim() || goal.title : goal.title,
+            title:
+              updates.title !== undefined
+                ? updates.title.trim() || goal.title
+                : goal.title,
             targetMinutes: nextTarget,
             completedMinutes: nextCompletedMinutes,
           };
@@ -191,15 +310,6 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       })
     );
   }, []);
-
-  const updateApplicationCategory = useCallback(
-    (appId: string, category: ActivityCategory) => {
-      setApplications((prev) =>
-        prev.map((app) => (app.id === appId ? { ...app, category } : app))
-      );
-    },
-    []
-  );
 
   const updateSettings = useCallback((updates: Partial<DemoSettings>) => {
     setSettings((prev) => ({ ...prev, ...updates }));
@@ -245,6 +355,69 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
     void window.companionApi?.triggerDemoInvitation();
   }, []);
 
+  const pauseTracking = useCallback(async () => {
+    const api = window.companionApi;
+    if (!api) {
+      setActivityData((prev) => ({
+        ...prev,
+        monitoringStatus: 'paused',
+        petMood: 'resting',
+      }));
+      setPetMoodState('resting');
+      return;
+    }
+    const next = await api.pauseTracking();
+    setActivityData(next);
+    setPetMoodState(next.petMood);
+  }, []);
+
+  const resumeTracking = useCallback(async () => {
+    const api = window.companionApi;
+    if (!api) {
+      return;
+    }
+    const next = await api.resumeTracking();
+    setActivityData(next);
+    setPetMoodState(next.petMood);
+  }, []);
+
+  const setTrackingEnabled = useCallback(async (enabled: boolean) => {
+    const api = window.companionApi;
+    if (!api) {
+      setActivityData((prev) => ({
+        ...prev,
+        monitoringStatus: enabled ? 'unavailable' : 'paused',
+        settings: { ...prev.settings, trackingEnabled: enabled },
+      }));
+      return;
+    }
+    const next = await api.setTrackingEnabled(enabled);
+    setActivityData(next);
+    setPetMoodState(next.petMood);
+  }, []);
+
+  const updateMonitorSettings = useCallback(
+    async (update: MonitorSettingsUpdate) => {
+      const api = window.companionApi;
+      if (!api) {
+        setActivityData((prev) => ({
+          ...prev,
+          settings: {
+            ...prev.settings,
+            idleThresholdSeconds:
+              update.idleThresholdSeconds ?? prev.settings.idleThresholdSeconds,
+            pollingIntervalMs:
+              update.pollingIntervalMs ?? prev.settings.pollingIntervalMs,
+          },
+        }));
+        return;
+      }
+      const next = await api.updateMonitorSettings(update);
+      setActivityData(next);
+    },
+    []
+  );
+
   const value = useMemo<CompanionContextValue>(
     () => ({
       activeSection,
@@ -254,8 +427,6 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       updateGoal,
       deleteGoal,
       toggleGoalCompleted,
-      applications,
-      updateApplicationCategory,
       settings,
       updateSettings,
       setPetVisible,
@@ -265,6 +436,13 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       acceptInvitation,
       dismissInvitation,
       triggerDemoInvitation,
+      activityData,
+      isLoadingActivity,
+      refreshActivityData,
+      pauseTracking,
+      resumeTracking,
+      setTrackingEnabled,
+      updateMonitorSettings,
     }),
     [
       activeSection,
@@ -274,8 +452,6 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       updateGoal,
       deleteGoal,
       toggleGoalCompleted,
-      applications,
-      updateApplicationCategory,
       settings,
       updateSettings,
       setPetVisible,
@@ -285,6 +461,13 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       acceptInvitation,
       dismissInvitation,
       triggerDemoInvitation,
+      activityData,
+      isLoadingActivity,
+      refreshActivityData,
+      pauseTracking,
+      resumeTracking,
+      setTrackingEnabled,
+      updateMonitorSettings,
     ]
   );
 

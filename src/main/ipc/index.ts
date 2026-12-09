@@ -6,11 +6,18 @@ import {
 import {
   IPC_CHANNELS,
   isValidBoolean,
+  isValidMonitorSettingsUpdate,
   isValidNavSection,
   isValidPetMood,
   isValidPetMoveDelta,
+  type MonitorSettingsUpdate,
 } from '@shared/ipc';
-import type { CompanionAppStateSnapshot, NavSection, PetMood } from '@shared/types';
+import type {
+  ActivityDashboardData,
+  CompanionAppStateSnapshot,
+  NavSection,
+  PetMood,
+} from '@shared/types';
 import type { PetPosition } from '../windows/pet-window';
 
 export interface CompanionIpcController {
@@ -25,6 +32,12 @@ export interface CompanionIpcController {
   dismissInvitation: () => CompanionAppStateSnapshot;
   acceptInvitation: () => CompanionAppStateSnapshot;
   triggerDemoInvitation: () => CompanionAppStateSnapshot;
+  getActivityData?: () => ActivityDashboardData;
+  pauseTracking?: () => ActivityDashboardData;
+  resumeTracking?: () => ActivityDashboardData;
+  setTrackingEnabled?: (enabled: boolean) => ActivityDashboardData;
+  updateMonitorSettings?: (update: MonitorSettingsUpdate) => ActivityDashboardData;
+  openPetContextMenu?: () => void;
 }
 
 export interface RegisterIpcOptions {
@@ -66,6 +79,12 @@ export function registerIpcHandlers(
     IPC_CHANNELS.DISMISS_INVITATION,
     IPC_CHANNELS.ACCEPT_INVITATION,
     IPC_CHANNELS.TRIGGER_DEMO_INVITATION,
+    IPC_CHANNELS.GET_ACTIVITY_DATA,
+    IPC_CHANNELS.PAUSE_TRACKING,
+    IPC_CHANNELS.RESUME_TRACKING,
+    IPC_CHANNELS.SET_TRACKING_ENABLED,
+    IPC_CHANNELS.UPDATE_MONITOR_SETTINGS,
+    IPC_CHANNELS.OPEN_PET_CONTEXT_MENU,
   ];
 
   for (const channel of channelsToClean) {
@@ -140,5 +159,56 @@ export function registerIpcHandlers(
   ipcMainApi.handle(IPC_CHANNELS.TRIGGER_DEMO_INVITATION, (event) => {
     assertAuthorizedSender(event, isAllowedSender);
     return controller.triggerDemoInvitation();
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.GET_ACTIVITY_DATA, (event) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (!controller.getActivityData) {
+      throw new Error('Activity monitor service unavailable');
+    }
+    return controller.getActivityData();
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.PAUSE_TRACKING, (event) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (!controller.pauseTracking) {
+      throw new Error('Activity monitor service unavailable');
+    }
+    return controller.pauseTracking();
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.RESUME_TRACKING, (event) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (!controller.resumeTracking) {
+      throw new Error('Activity monitor service unavailable');
+    }
+    return controller.resumeTracking();
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.SET_TRACKING_ENABLED, (event, enabled: unknown) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (!isValidBoolean(enabled)) {
+      throw new TypeError('Invalid boolean argument for setTrackingEnabled');
+    }
+    if (!controller.setTrackingEnabled) {
+      throw new Error('Activity monitor service unavailable');
+    }
+    return controller.setTrackingEnabled(enabled);
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.UPDATE_MONITOR_SETTINGS, (event, update: unknown) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (!isValidMonitorSettingsUpdate(update)) {
+      throw new TypeError('Invalid monitor settings payload');
+    }
+    if (!controller.updateMonitorSettings) {
+      throw new Error('Activity monitor service unavailable');
+    }
+    return controller.updateMonitorSettings(update);
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.OPEN_PET_CONTEXT_MENU, (event) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    controller.openPetContextMenu?.();
   });
 }

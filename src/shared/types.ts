@@ -13,7 +13,96 @@ export type ActivityCategory =
   | 'communication'
   | 'unknown';
 
-export type PetMood = 'idle' | 'happy' | 'curious' | 'sleeping';
+export type PetMood =
+  | 'happy'
+  | 'curious'
+  | 'sleeping'
+  | 'concerned'
+  | 'resting';
+
+export type MonitoringStatus =
+  | 'active'
+  | 'paused'
+  | 'starting'
+  | 'unavailable'
+  | 'recovering'
+  | 'error';
+
+export type SessionType = 'active' | 'idle' | 'locked' | 'unknown';
+
+export type SessionEndReason =
+  | 'application_changed'
+  | 'idle_threshold'
+  | 'workstation_locked'
+  | 'system_suspend'
+  | 'tracking_paused'
+  | 'application_shutdown'
+  | 'recovery'
+  | 'unknown';
+
+export interface PersistedActivitySession {
+  id: string;
+  applicationId: string;
+  applicationName: string;
+  processId: number | null;
+  startedAt: string;
+  endedAt: string | null;
+  durationSeconds: number;
+  sessionType: SessionType;
+  endReason: SessionEndReason | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PersistedApplicationSummary {
+  id: string;
+  executableName: string;
+  displayName: string;
+  totalActiveSeconds: number;
+  sessionsCount: number;
+  lastUsedAt: string | null;
+}
+
+export interface PersistedUserSettings {
+  id: number;
+  trackingEnabled: boolean;
+  idleThresholdSeconds: number;
+  pollingIntervalMs: number;
+  petVisible: boolean;
+  petX: number | null;
+  petY: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CurrentForegroundSummary {
+  applicationId: string;
+  displayName: string;
+  executableName: string;
+  processId: number | null;
+  startedAt: string;
+}
+
+export interface TodayActivitySummary {
+  activeSeconds: number;
+  idleSeconds: number;
+  lockedSeconds: number;
+  unknownSeconds: number;
+  sessionsCount: number;
+}
+
+export interface ActivityDashboardData {
+  loading?: boolean;
+  monitoringStatus: MonitoringStatus;
+  monitoringError: string | null;
+  databaseError: string | null;
+  currentApplication: CurrentForegroundSummary | null;
+  todaySummary: TodayActivitySummary;
+  applications: PersistedApplicationSummary[];
+  recentSessions: PersistedActivitySession[];
+  settings: PersistedUserSettings;
+  petMood: PetMood;
+}
 
 export interface GoalItem {
   id: string;
@@ -100,4 +189,7 @@ export interface CompanionAppStateSnapshot {
   petMood: PetMood;
   invitationDismissed: boolean;
   activeSection: NavSection;
+  monitoringStatus: MonitoringStatus;
+  trackingEnabled: boolean;
+  monitoringError: string | null;
 }

@@ -21,11 +21,13 @@ describe('Production Build Output & Security Verification', () => {
       });
 
       const mainOut = resolve(rootDir, 'dist/main/index.js');
+      const wasmOut = resolve(rootDir, 'dist/main/sql-wasm.wasm');
       const preloadOut = resolve(rootDir, 'dist/preload/index.js');
       const dashboardHtmlPath = resolve(rootDir, 'dist/renderer/index.html');
       const petHtmlPath = resolve(rootDir, 'dist/renderer/pet.html');
 
       expect(existsSync(mainOut)).toBe(true);
+      expect(existsSync(wasmOut)).toBe(true);
       expect(existsSync(preloadOut)).toBe(true);
       expect(existsSync(dashboardHtmlPath)).toBe(true);
       expect(existsSync(petHtmlPath)).toBe(true);

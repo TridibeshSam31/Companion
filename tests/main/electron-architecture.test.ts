@@ -330,9 +330,12 @@ describe('IPC Validation, Preload Bridge, & Notification Coordinator', () => {
 
     const snapshot = {
       petVisible: true,
-      petMood: 'idle' as const,
+      petMood: 'resting' as const,
       invitationDismissed: false,
       activeSection: 'overview' as const,
+      monitoringStatus: 'active' as const,
+      trackingEnabled: true,
+      monitoringError: null,
     };
 
     const controller: CompanionIpcController = {

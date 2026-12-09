@@ -11,6 +11,7 @@ export interface TrayActions {
   openDashboard: () => void;
   showPet: () => void;
   hidePet: () => void;
+  toggleTracking?: () => void;
   openSettings: () => void;
   quit: () => void;
 }
@@ -139,14 +140,27 @@ export function createCompanionTrayIcon(
 
 export function buildTrayMenuTemplate(
   actions: TrayActions,
-  petVisible: boolean
+  petVisible: boolean,
+  isTrackingActive?: boolean
 ): MenuItemConstructorOptions[] {
+  const trackingItems: MenuItemConstructorOptions[] =
+    actions.toggleTracking && isTrackingActive !== undefined
+      ? [
+          {
+            label: isTrackingActive ? 'Pause Tracking' : 'Resume Tracking',
+            click: () => actions.toggleTracking?.(),
+          },
+          { type: 'separator' },
+        ]
+      : [];
+
   return [
     {
       label: 'Open Dashboard',
       click: () => actions.openDashboard(),
     },
     { type: 'separator' },
+    ...trackingItems,
     {
       label: 'Show Pet',
       enabled: !petVisible,
@@ -180,9 +194,9 @@ export class TrayManager {
     this.deps = deps;
   }
 
-  public init(petVisible: boolean): Tray {
+  public init(petVisible: boolean, isTrackingActive?: boolean): Tray {
     if (this.tray && !this.tray.isDestroyed()) {
-      this.refresh(petVisible);
+      this.refresh(petVisible, isTrackingActive);
       return this.tray;
     }
 
@@ -195,16 +209,20 @@ export class TrayManager {
     });
 
     this.tray = tray;
-    this.refresh(petVisible);
+    this.refresh(petVisible, isTrackingActive);
     return tray;
   }
 
-  public refresh(petVisible: boolean): void {
+  public refresh(petVisible: boolean, isTrackingActive?: boolean): void {
     if (!this.tray || this.tray.isDestroyed()) {
       return;
     }
     const MenuApi = this.deps.MenuApi ?? Menu;
-    const template = buildTrayMenuTemplate(this.actions, petVisible);
+    const template = buildTrayMenuTemplate(
+      this.actions,
+      petVisible,
+      isTrackingActive
+    );
     this.tray.setContextMenu(MenuApi.buildFromTemplate(template));
   }
 

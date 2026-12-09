@@ -1,34 +1,23 @@
-# COMPANION — Product Specification (Phase 0)
+# COMPANION — Product Specification (Phase 1)
 
 ## 1. Product Vision
-COMPANION is a Windows-first desktop productivity and accountability application built around an expressive virtual pet that lives on the user's desktop. Designed for **students and developers**, COMPANION pairs calm visual warmth with clear daily structure—offering a friendly accountability partner rather than intrusive surveillance software.
+COMPANION is a Windows-first, local-first desktop productivity and accountability application built around an expressive orange cat mascot (`Milo`) that lives on the user's desktop. Intended for **students and developers**, COMPANION observes desktop application transitions and idle/lock/sleep periods transparently with user control, storing all data exclusively on the user's machine.
 
-## 2. Target Audience
-- **Students:** Managing study blocks, lecture notes, coding assignments, and rest without guilt-inducing charts.
-- **Developers:** Balancing deep coding sessions, documentation research, terminal workflows, and communication without heavyweight time-tracking friction.
+## 2. Phase 1 Scope
+1. **Real Windows Activity Intelligence (Rust Sidecar):**
+   - Polls foreground executable & PID (~1s), idle duration (`GetLastInputInfo`, default 60s), workstation lock/unlock, and sleep/wake events.
+   - Emits minimal state-change JSON Lines events over stdio.
+2. **Local SQLite Persistence & Session Engine:**
+   - Stores sessions, detected applications, raw protocol events, and user settings locally in SQLite with versioned migrations and crash recovery.
+3. **Enhanced Cat Character & Floating Pet UX:**
+   - Improved illustrated orange tabby SVG with 5 neutral states (`happy`, `curious`, `sleeping`, `concerned`, `resting`), reduced-motion support, persisted position across monitors, and right-click quick menu.
+4. **Refined Dashboard & Real Activity Integration:**
+   - Header monitoring status pill + Pause/Resume button.
+   - Real SQLite data on `Overview`, `Activity`, `Applications`, `Insights` (factual only), and `Settings` (persisted tracking controls & idle threshold).
+   - Full UX state handling (loading, empty, paused, unavailable, starting, recovering, error).
 
-## 3. Phase 0 Scope
-Phase 0 delivers the complete desktop shell, visual identity, interactive dashboard, floating pet experience, and centralized demo data layer so the product UX and Electron architecture can be validated before any native tracking or AI backend is introduced.
-
-### Included in Phase 0
-1. **Floating Pet Window:** Transparent, frameless, always-on-top orange cat character on the desktop. Clicking opens/focuses the dashboard; dragging moves the pet safely within display bounds.
-2. **Main Dashboard Window:** Independent singleton desktop window with six navigation views (`Overview`, `Activity`, `Goals`, `Applications`, `Insights`, `Settings`).
-3. **System Tray:** Native tray menu for `Open Dashboard`, `Show Pet`, `Hide Pet`, `Settings`, and `Quit`.
-4. **Demo Data Layer:** Clearly marked mock data representing realistic student/developer sessions across `Visual Studio Code`, `Chrome`, `YouTube`, `Discord`, and `Terminal`.
-5. **Interactive Demo Flows:**
-   - Create, edit, toggle completion, and delete daily goals in memory.
-   - Reassign mock application categories and observe category breakdowns update.
-   - Toggle pet visibility from tray or dashboard Settings.
-   - Trigger and interact with the daily review invitation UI (`Show me` / `Later`).
-
-### Explicitly Excluded from Phase 0
-- Real foreground window or process tracking (Rust or Windows APIs).
-- Browser extensions or domain tracking.
-- Local SQLite or cloud database persistence.
-- Scheduled 10 PM background jobs or LLM-generated daily reports.
-- Real privacy toggle enforcement (Phase 0 privacy switches are UI previews clearly marked as inactive until Phase 1).
-
-## 4. Product Design Principles
-- **Warmth & Identity:** The orange cat is the recognizable centerpiece—expressive, friendly, and non-distracting.
-- **Radical Honesty:** Mock numbers are always labeled `DEMO`. No fictional "productivity score" is shown as a real measurement.
-- **Privacy by Architecture:** No keylogging, no screenshots, no clipboard reading, and no private message scraping—ever.
+## 3. Out of Scope for Phase 1
+- Chrome/Edge browser extensions or browser URL/domain tracking.
+- AI/LLM reflection synthesis or 10 PM scheduled reports.
+- Cloud backends, authentication, PostgreSQL, Redis, or multi-device sync.
+- Goal-to-application automatic classification.

@@ -1,10 +1,12 @@
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { buildElectron } from './build-electron.mjs';
+import { buildRustSidecar } from './build-rust.mjs';
 
 const require = createRequire(import.meta.url);
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -31,6 +33,9 @@ function waitForServer(url, timeoutMs = 15000) {
 }
 
 async function start() {
+  if (!existsSync(resolve(rootDir, 'dist/native/companion-activity-monitor.exe'))) {
+    buildRustSidecar('release');
+  }
   await buildElectron();
 
   const viteServer = await createServer({

@@ -103,7 +103,7 @@ export const GoalsPage: React.FC = () => {
             completed
           </span>
           <span className="text-slate-400">
-            Session changes are stored in memory only and reset on restart.
+            Goal-to-application mapping &amp; goal SQLite sync will arrive in Phase 2.
           </span>
         </div>
 

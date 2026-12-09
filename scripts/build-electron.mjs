@@ -1,8 +1,10 @@
 import { build } from 'esbuild';
-import { mkdirSync } from 'node:fs';
+import { copyFileSync, mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const require = createRequire(import.meta.url);
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 export async function buildElectron() {
@@ -34,6 +36,10 @@ export async function buildElectron() {
       sourcemap: true,
     }),
   ]);
+
+  // Stage sql.js WASM next to dist/main/index.js so production & packaged Electron find it reliably.
+  const wasmSrc = require.resolve('sql.js/dist/sql-wasm.wasm');
+  copyFileSync(wasmSrc, resolve(rootDir, 'dist/main/sql-wasm.wasm'));
 }
 
 const isDirectRun =
