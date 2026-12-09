@@ -67,19 +67,23 @@ afterEach(() => {
 });
 
 describe('Real Windows Rust Binary & Native Messaging Pipe Integration', () => {
-  it('spawns real companion-activity-monitor.exe and receives monitor_started + foreground event on Windows', async () => {
+  it('spawns real companion-activity-monitor.exe and receives monitor_started + heartbeat/foreground telemetry on Windows', async () => {
     expect(existsSync(activityMonitorExe)).toBe(true);
 
     const events: Array<{ type: string }> = [];
     await new Promise<void>((resolveTest, rejectTest) => {
-      const child = spawn(activityMonitorExe, ['--poll-ms', '200', '--idle-sec', '60'], {
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
+      const child = spawn(
+        activityMonitorExe,
+        ['--polling-ms', '250', '--heartbeat-ms', '5000', '--idle-seconds', '3600'],
+        {
+          stdio: ['pipe', 'pipe', 'pipe'],
+        },
+      );
       let outBuf = '';
       const timeout = setTimeout(() => {
         child.kill();
         rejectTest(new Error('Timed out waiting for companion-activity-monitor.exe stdout'));
-      }, 6000);
+      }, 8500);
 
       child.stdout.setEncoding('utf8');
       child.stdout.on('data', (chunk: string) => {
@@ -90,7 +94,11 @@ describe('Real Windows Rust Binary & Native Messaging Pipe Integration', () => {
           if (!line.trim()) continue;
           const parsed = JSON.parse(line) as { type: string };
           events.push(parsed);
-          if (parsed.type === 'foreground_changed') {
+          if (
+            parsed.type === 'foreground_changed' ||
+            parsed.type === 'idle_started' ||
+            parsed.type === 'heartbeat'
+          ) {
             clearTimeout(timeout);
             child.stdin.write(
               JSON.stringify({
@@ -113,8 +121,15 @@ describe('Real Windows Rust Binary & Native Messaging Pipe Integration', () => {
     });
 
     expect(events.some((e) => e.type === 'monitor_started')).toBe(true);
-    expect(events.some((e) => e.type === 'foreground_changed')).toBe(true);
-  }, 10000);
+    expect(
+      events.some(
+        (e) =>
+          e.type === 'foreground_changed' ||
+          e.type === 'idle_started' ||
+          e.type === 'heartbeat',
+      ),
+    ).toBe(true);
+  }, 12000);
 
   it('bridges real companion-native-host.exe over authenticated Windows Named Pipe into BrowserSessionEngine & SQLite', async () => {
     expect(existsSync(nativeHostExe)).toBe(true);

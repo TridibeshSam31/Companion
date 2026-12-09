@@ -1,7 +1,8 @@
 mod framing;
+mod pipe_client;
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, BufRead, BufReader, Write};
+use std::fs;
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -10,6 +11,7 @@ use framing::{
     read_native_message, validate_inbound_chrome_json, write_native_message, HostStatusMessage,
     PipeAuthConfig,
 };
+use pipe_client::OverlappedPipe;
 
 fn resolve_auth_config_path() -> Option<PathBuf> {
     if let Ok(explicit) = std::env::var("COMPANION_AUTH_FILE") {
@@ -59,13 +61,9 @@ fn send_disconnected_status(stdout_lock: &Arc<Mutex<io::Stdout>>, reason: &str) 
     }
 }
 
-fn connect_pipe_with_auth() -> Option<fs::File> {
+fn connect_pipe_with_auth() -> Option<Arc<OverlappedPipe>> {
     let cfg = load_auth_config()?;
-    let mut pipe = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&cfg.pipe_name)
-        .ok()?;
+    let pipe = OverlappedPipe::connect(&cfg.pipe_name).ok()?;
 
     let hello = serde_json::json!({
         "protocol_version": 1,
@@ -73,40 +71,37 @@ fn connect_pipe_with_auth() -> Option<fs::File> {
         "auth_token": cfg.auth_token,
     });
     let hello_line = format!("{hello}\n");
-    if pipe.write_all(hello_line.as_bytes()).is_err() || pipe.flush().is_err() {
+    if pipe.write_all(hello_line.as_bytes()).is_err() {
         return None;
     }
-    Some(pipe)
+    Some(Arc::new(pipe))
+}
+
+fn spawn_pipe_reader(
+    pipe: Arc<OverlappedPipe>,
+    active_pipe: Arc<Mutex<Option<Arc<OverlappedPipe>>>>,
+    stdout_lock: Arc<Mutex<io::Stdout>>,
+) {
+    thread::spawn(move || {
+        pipe.read_lines(|line| {
+            send_stdout_message(&stdout_lock, line);
+        });
+        if let Ok(mut guard) = active_pipe.lock() {
+            *guard = None;
+        }
+        send_disconnected_status(&stdout_lock, "companion_disconnected");
+    });
 }
 
 fn main() {
     let stdout_lock = Arc::new(Mutex::new(io::stdout()));
-    let pipe_writer: Arc<Mutex<Option<fs::File>>> = Arc::new(Mutex::new(None));
+    let active_pipe: Arc<Mutex<Option<Arc<OverlappedPipe>>>> = Arc::new(Mutex::new(None));
 
     if let Some(pipe) = connect_pipe_with_auth() {
-        if let Ok(pipe_reader) = pipe.try_clone() {
-            if let Ok(mut guard) = pipe_writer.lock() {
-                *guard = Some(pipe);
-            }
-            let stdout_clone = Arc::clone(&stdout_lock);
-            let pipe_writer_clone = Arc::clone(&pipe_writer);
-            thread::spawn(move || {
-                let reader = BufReader::new(pipe_reader);
-                for line in reader.lines() {
-                    match line {
-                        Ok(text) if !text.trim().is_empty() => {
-                            send_stdout_message(&stdout_clone, text.trim());
-                        }
-                        Ok(_) => {}
-                        Err(_) => break,
-                    }
-                }
-                if let Ok(mut guard) = pipe_writer_clone.lock() {
-                    *guard = None;
-                }
-                send_disconnected_status(&stdout_clone, "companion_disconnected");
-            });
+        if let Ok(mut guard) = active_pipe.lock() {
+            *guard = Some(Arc::clone(&pipe));
         }
+        spawn_pipe_reader(pipe, Arc::clone(&active_pipe), Arc::clone(&stdout_lock));
     } else {
         send_disconnected_status(&stdout_lock, "companion_not_running");
     }
@@ -125,52 +120,31 @@ fn main() {
                     }
                 };
 
+                let current_pipe = active_pipe.lock().ok().and_then(|g| g.clone());
+                let line = format!("{validated}\n");
                 let mut sent = false;
-                if let Ok(mut guard) = pipe_writer.lock() {
-                    if let Some(ref mut pipe) = *guard {
-                        let line = format!("{validated}\n");
-                        if pipe.write_all(line.as_bytes()).is_ok() && pipe.flush().is_ok() {
-                            sent = true;
-                        } else {
-                            *guard = None;
-                        }
+
+                if let Some(ref pipe) = current_pipe {
+                    if pipe.write_all(line.as_bytes()).is_ok() {
+                        sent = true;
+                    } else if let Ok(mut guard) = active_pipe.lock() {
+                        *guard = None;
                     }
                 }
 
                 if !sent {
                     if let Some(new_pipe) = connect_pipe_with_auth() {
-                        if let Ok(pipe_reader) = new_pipe.try_clone() {
-                            if let Ok(mut guard) = pipe_writer.lock() {
-                                *guard = Some(new_pipe);
+                        let send_ok = new_pipe.write_all(line.as_bytes()).is_ok();
+                        if send_ok {
+                            sent = true;
+                            if let Ok(mut guard) = active_pipe.lock() {
+                                *guard = Some(Arc::clone(&new_pipe));
                             }
-                            let stdout_clone = Arc::clone(&stdout_lock);
-                            let pipe_writer_clone = Arc::clone(&pipe_writer);
-                            thread::spawn(move || {
-                                let reader = BufReader::new(pipe_reader);
-                                for line in reader.lines() {
-                                    match line {
-                                        Ok(text) if !text.trim().is_empty() => {
-                                            send_stdout_message(&stdout_clone, text.trim());
-                                        }
-                                        Ok(_) => {}
-                                        Err(_) => break,
-                                    }
-                                }
-                                if let Ok(mut guard) = pipe_writer_clone.lock() {
-                                    *guard = None;
-                                }
-                                send_disconnected_status(&stdout_clone, "companion_disconnected");
-                            });
-                            if let Ok(mut guard) = pipe_writer.lock() {
-                                if let Some(ref mut pipe) = *guard {
-                                    let line = format!("{validated}\n");
-                                    if pipe.write_all(line.as_bytes()).is_ok()
-                                        && pipe.flush().is_ok()
-                                    {
-                                        sent = true;
-                                    }
-                                }
-                            }
+                            spawn_pipe_reader(
+                                new_pipe,
+                                Arc::clone(&active_pipe),
+                                Arc::clone(&stdout_lock),
+                            );
                         }
                     }
                 }
@@ -180,7 +154,7 @@ fn main() {
                 }
             }
             Ok(None) => {
-                // Chrome closed stdin cleanly.
+                let _ = io::stdout().flush();
                 break;
             }
             Err(err) => {
