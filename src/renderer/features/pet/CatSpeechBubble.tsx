@@ -66,7 +66,7 @@ export const CatSpeechBubble: React.FC<CatSpeechBubbleProps> = ({
       <div
         role="dialog"
         aria-label={notification.title}
-        className={`relative w-full rounded-2xl border border-orange-500/40 bg-surface-900/95 p-3.5 text-slate-100 shadow-2xl backdrop-blur-md transition-all duration-200 motion-reduce:transition-none ${
+        className={`relative w-full rounded-2xl border border-orange-500/40 bg-surface-900/95 p-3.5 text-slate-100 shadow-2xl transition-all duration-200 motion-reduce:transition-none ${
           isClosing
             ? 'scale-95 opacity-0'
             : 'animate-bubble-in scale-100 opacity-100'

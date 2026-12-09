@@ -28,8 +28,15 @@ export const OrangeCatSvg: React.FC<OrangeCatSvgProps> = ({
   const coatDarkId = `catCoatDark-${uid}`;
   const bellyId = `catBelly-${uid}`;
 
-  const bodyAnimClass =
-    effectiveState === 'noticing'
+  // Keep continuous CSS keyframes active during expressive states or pointer hover,
+  // while keeping passive idle/sleeping frames static so Windows DWM layered composition
+  // does not burn GPU/CPU recompositing transparent SVG gradients at 60fps in tray mode.
+  const isPassivelyResting =
+    !hovered && (effectiveState === 'idle' || effectiveState === 'sleeping');
+
+  const bodyAnimClass = isPassivelyResting
+    ? ''
+    : effectiveState === 'noticing'
       ? 'animate-cat-notice'
       : effectiveState === 'happy' ||
           effectiveState === 'celebrating' ||
@@ -44,14 +51,13 @@ export const OrangeCatSvg: React.FC<OrangeCatSvgProps> = ({
         ? '-translate-y-0.5 transition-transform duration-200'
         : 'transition-transform duration-200';
 
-  const tailAnimClass =
-    effectiveState === 'happy' ||
-    effectiveState === 'celebrating' ||
-    effectiveState === 'greeting'
+  const tailAnimClass = isPassivelyResting
+    ? ''
+    : effectiveState === 'happy' ||
+        effectiveState === 'celebrating' ||
+        effectiveState === 'greeting'
       ? 'animate-cat-tail-happy'
-      : effectiveState === 'sleeping'
-        ? ''
-        : 'animate-cat-tail';
+      : 'animate-cat-tail';
 
   const shouldLookTowardBubble =
     Boolean(lookDirection) &&
@@ -175,8 +181,8 @@ export const OrangeCatSvg: React.FC<OrangeCatSvgProps> = ({
 
         {/* Head group */}
         <g className={headAnimClass}>
-          {/* Left ear with subtle twitch */}
-          <g className="animate-cat-ear">
+          {/* Left ear with subtle twitch on hover/active states */}
+          <g className={isPassivelyResting ? '' : 'animate-cat-ear'}>
             <path
               d="M36 44L30.5 19.5C29.8 16.8 33.1 14.9 35.4 16.6L52 28.5"
               fill="#fb923c"
@@ -281,7 +287,7 @@ export const OrangeCatSvg: React.FC<OrangeCatSvgProps> = ({
             effectiveState === 'notification' ||
             effectiveState === 'talking' ||
             effectiveState === 'greeting') && (
-            <g className="animate-cat-blink">
+            <g className={isPassivelyResting ? '' : 'animate-cat-blink'}>
               <ellipse
                 cx={50.5 + pupilShiftX}
                 cy={46.5 + pupilShiftY}
@@ -385,7 +391,12 @@ export const OrangeCatSvg: React.FC<OrangeCatSvgProps> = ({
 
       {/* Subtle state badges */}
       {mood === 'sleeping' && (
-        <g className="animate-cat-zzz" fill="#fdba74" fontFamily="sans-serif" fontWeight="700">
+        <g
+          className={isPassivelyResting ? '' : 'animate-cat-zzz'}
+          fill="#fdba74"
+          fontFamily="sans-serif"
+          fontWeight="700"
+        >
           <text x="93" y="28" fontSize="11">
             z
           </text>

@@ -592,25 +592,23 @@ export class CompanionSqliteDatabase {
     const open = this.getOpenSessions();
     const openBrowser = this.queryAll<{
       id: string;
+      parent_activity_session_id: string;
       started_at: string;
       duration_seconds: number;
-    }>('SELECT id, started_at, duration_seconds FROM browser_sessions WHERE ended_at IS NULL');
+    }>(
+      'SELECT id, parent_activity_session_id, started_at, duration_seconds FROM browser_sessions WHERE ended_at IS NULL'
+    );
 
     if (open.length === 0 && openBrowser.length === 0) {
       return 0;
     }
 
-    this.transaction(() => {
-      for (const b of openBrowser) {
-        const startMs = Date.parse(b.started_at);
-        const recoveredEndIso = b.started_at;
-        const safeDur = Math.max(
-          Number(b.duration_seconds) || 0,
-          Number.isFinite(startMs) ? 0 : 0
-        );
-        this.closeBrowserSession(b.id, recoveredEndIso, safeDur, 'recovery');
-      }
+    const recoveredParentById = new Map<
+      string,
+      { endIso: string; endMs: number }
+    >();
 
+    this.transaction(() => {
       for (const session of open) {
         const startMs = Date.parse(session.startedAt);
         const lastKnownMs = Date.parse(session.updatedAt);
@@ -631,6 +629,29 @@ export class CompanionSqliteDatabase {
           'recovery',
           recoveredAtIso
         );
+        const parsedEndMs = Date.parse(endIso);
+        if (Number.isFinite(parsedEndMs)) {
+          recoveredParentById.set(session.id, { endIso, endMs: parsedEndMs });
+        }
+      }
+
+      for (const b of openBrowser) {
+        const startMs = Date.parse(b.started_at);
+        const recoveredParent = recoveredParentById.get(b.parent_activity_session_id);
+        let recoveredEndIso = b.started_at;
+        let safeDur = Math.max(0, Number(b.duration_seconds) || 0);
+        if (
+          recoveredParent &&
+          Number.isFinite(startMs) &&
+          recoveredParent.endMs >= startMs
+        ) {
+          recoveredEndIso = recoveredParent.endIso;
+          safeDur = Math.max(
+            safeDur,
+            Math.round((recoveredParent.endMs - startMs) / 1000)
+          );
+        }
+        this.closeBrowserSession(b.id, recoveredEndIso, safeDur, 'recovery');
       }
     });
 
@@ -1102,9 +1123,47 @@ export class CompanionSqliteDatabase {
     }
 
     // Track browser seconds already attributed to domain mappings so mapping both Chrome and github.com doesn't double-count.
+    const domainByParentApp = new Map<string, Map<string, number>>();
+    const parentRows = this.queryAll<{
+      id: string;
+      application_id: string;
+      started_at: string;
+      ended_at: string | null;
+      duration_seconds: number;
+    }>(
+      `SELECT id, application_id, started_at, ended_at, duration_seconds
+       FROM activity_sessions
+       WHERE session_type = 'active'
+         AND started_at <= ? AND (ended_at IS NULL OR ended_at >= ?)`,
+      [nowIso, dayStartIso]
+    );
+    const windowStartMs = Date.parse(dayStartIso);
+    const nowMs = Date.parse(nowIso);
+    for (const parent of parentRows) {
+      const appIdLower = parent.application_id.toLowerCase();
+      if (!isBrowserApplicationId(appIdLower)) {
+        continue;
+      }
+      const parentSecs = this.computeClippedSessionSeconds(parent, windowStartMs, nowMs);
+      const { items } = this.computeParentAwareBrowserSeconds(parent.id, parentSecs, nowMs);
+      let appDomMap = domainByParentApp.get(appIdLower);
+      if (!appDomMap) {
+        appDomMap = new Map<string, number>();
+        domainByParentApp.set(appIdLower, appDomMap);
+      }
+      for (const item of items) {
+        const domKey = item.domain.toLowerCase();
+        appDomMap.set(domKey, (appDomMap.get(domKey) ?? 0) + item.durationSeconds);
+      }
+    }
+
     return rows.map((row) => {
       const m = mappings.get(row.id) ?? { applications: [], domains: [] };
       let trackedSeconds = 0;
+
+      const mappedBrowserDomainSet = new Set(
+        m.domains.map((d) => d.trim().toLowerCase()).filter(Boolean)
+      );
 
       for (const appId of m.applications) {
         const clean = appId.toLowerCase();
@@ -1117,7 +1176,16 @@ export class CompanionSqliteDatabase {
         if (cls.category === 'unknown') {
           continue;
         }
-        trackedSeconds += appSecondsMap.get(clean) ?? 0;
+        let appSecs = appSecondsMap.get(clean) ?? 0;
+        if (isBrowserApplicationId(clean) && mappedBrowserDomainSet.size > 0) {
+          const childMap = domainByParentApp.get(clean);
+          if (childMap) {
+            for (const dom of mappedBrowserDomainSet) {
+              appSecs = Math.max(0, appSecs - (childMap.get(dom) ?? 0));
+            }
+          }
+        }
+        trackedSeconds += appSecs;
       }
 
       for (const domain of m.domains) {

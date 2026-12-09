@@ -17,7 +17,7 @@ mod win_impl {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, PeekMessageW,
-        RegisterClassExW, TranslateMessage, HWND_MESSAGE, MSG, PBT_APMRESUMEAUTOMATIC,
+        RegisterClassExW, TranslateMessage, MSG, PBT_APMRESUMEAUTOMATIC,
         PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PM_REMOVE, WM_POWERBROADCAST, WM_WTSSESSION_CHANGE,
         WNDCLASSEXW, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
     };
@@ -94,6 +94,8 @@ mod win_impl {
                 // Ignore "class already exists" if re-created in tests.
                 RegisterClassExW(&wc);
 
+                // Use an unshown top-level hidden window (parent = NULL) rather than HWND_MESSAGE
+                // because Windows does not deliver WM_POWERBROADCAST broadcasts to message-only windows.
                 let hwnd = CreateWindowExW(
                     0,
                     class_name.as_ptr(),
@@ -103,7 +105,7 @@ mod win_impl {
                     0,
                     0,
                     0,
-                    HWND_MESSAGE,
+                    std::ptr::null_mut(),
                     std::ptr::null_mut(),
                     hinstance,
                     std::ptr::null(),

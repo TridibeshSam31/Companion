@@ -8,9 +8,11 @@ use crate::config::MonitorConfig;
 use crate::foreground::{ForegroundDetector, WindowsForegroundDetector};
 use crate::idle::{IdleDetector, WindowsIdleDetector};
 use crate::protocol::{
-    current_utc_timestamp, parse_control_command, ControlCommand, MonitorEvent, MonitorEventType,
+    current_utc_timestamp, format_utc_millis, parse_control_command, ControlCommand, MonitorEvent,
+    MonitorEventType,
 };
-use crate::session::MonitorSessionState;
+use crate::session::{MonitorSessionState, WindowsSystemEvent};
+use std::time::{SystemTime, UNIX_EPOCH};
 use crate::windows_events::WindowsEventListener;
 
 fn emit_event(event: &MonitorEvent) {
@@ -84,6 +86,7 @@ pub fn run_monitor(initial_config: MonitorConfig, start_paused: bool) {
     let cmd_rx = spawn_stdin_reader();
     let started_at = Instant::now();
     let mut last_heartbeat = Instant::now();
+    let mut last_wall_time = SystemTime::now();
 
     emit_event(&MonitorEvent::new(
         MonitorEventType::MonitorStarted,
@@ -129,6 +132,33 @@ pub fn run_monitor(initial_config: MonitorConfig, start_paused: bool) {
                 }
             }
         }
+
+        // Defense-in-depth sleep/hibernate recovery for Modern Standby (S0ix) or missed broadcasts:
+        // if wall-clock jumps forward unexpectedly during a single poll tick, close the prior
+        // interval at the last known active wall timestamp instead of crediting sleep to active apps.
+        let now_wall = SystemTime::now();
+        let jump_threshold_ms = config.polling_interval_ms.saturating_mul(15).max(30_000);
+        if let Ok(wall_delta) = now_wall.duration_since(last_wall_time) {
+            if wall_delta.as_millis() as u64 >= jump_threshold_ms {
+                let suspend_ms = last_wall_time
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0);
+                let resume_ms = now_wall
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_millis())
+                    .unwrap_or(suspend_ms);
+                let suspend_ts = format_utc_millis(suspend_ms);
+                let resume_ts = format_utc_millis(resume_ms);
+                for ev in session.handle_system_event(WindowsSystemEvent::PowerSuspend, suspend_ts) {
+                    emit_event(&ev);
+                }
+                for ev in session.handle_system_event(WindowsSystemEvent::PowerResume, resume_ts) {
+                    emit_event(&ev);
+                }
+            }
+        }
+        last_wall_time = now_wall;
 
         let mono_ms = started_at.elapsed().as_millis() as u64;
         let idle_ms = match idle.idle_duration_ms() {

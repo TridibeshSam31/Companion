@@ -123,6 +123,7 @@ function assertSupportedDurationsInEvidence(
   maxTotalMinutes: number
 ): void {
   const durationRegex = /\b(\d{1,5})\s*(?:minutes?|mins?)\b/gi;
+  const hourRegex = /\b(\d{1,3}(?:\.\d{1,2})?)\s*(?:hours?|hrs?)\b/gi;
   for (const text of texts) {
     let match: RegExpExecArray | null;
     while ((match = durationRegex.exec(text)) !== null) {
@@ -138,6 +139,15 @@ function assertSupportedDurationsInEvidence(
         throw new AiProviderError(
           'unsupported_claims',
           `Insight cited unsupported duration metric (${value} minutes).`
+        );
+      }
+    }
+    while ((match = hourRegex.exec(text)) !== null) {
+      const hourMinutes = Math.round(Number(match[1]) * 60);
+      if (hourMinutes > maxTotalMinutes && maxTotalMinutes > 0) {
+        throw new AiProviderError(
+          'unsupported_claims',
+          `Insight cited ${match[1]} hours (${hourMinutes}m), which exceeds recorded totals (${maxTotalMinutes}m).`
         );
       }
     }

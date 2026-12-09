@@ -409,7 +409,9 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
     }).catch(() => {});
 
     const interval = setInterval(() => {
-      void refreshActivityData();
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        void refreshActivityData();
+      }
     }, 5000);
 
     const handleVisibilityOrFocus = () => {

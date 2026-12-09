@@ -1,4 +1,5 @@
 import type { DailyGoalProgressSummary } from '@shared/types';
+import { isBrowserApplicationId } from '../../monitoring/browser-session-engine';
 import { resolveTargetClassification } from '../../monitoring/classification-engine';
 import type { GoalAggregationInput } from './analytics.types';
 import {
@@ -12,11 +13,14 @@ export function computeGoalProgressForWindow(
 ): DailyGoalProgressSummary[] {
   const appSeconds = new Map<string, { seconds: number; sessions: number }>();
   const domainSeconds = new Map<string, { seconds: number; sessions: number }>();
+  const sessionAppById = new Map<string, string>();
+  const childDomainsByParentApp = new Map<string, Map<string, number>>();
 
   for (const session of input.sessions) {
     if (session.sessionType !== 'active') {
       continue;
     }
+    sessionAppById.set(session.id, session.applicationId.toLowerCase());
     const secs = clipIntervalSeconds(
       session.startedAt,
       session.endedAt,
@@ -59,6 +63,16 @@ export function computeGoalProgressForWindow(
       continue;
     }
     const domain = child.domain.toLowerCase();
+    const parentApp = sessionAppById.get(child.parentActivitySessionId);
+    if (parentApp && isBrowserApplicationId(parentApp)) {
+      let byDom = childDomainsByParentApp.get(parentApp);
+      if (!byDom) {
+        byDom = new Map<string, number>();
+        childDomainsByParentApp.set(parentApp, byDom);
+      }
+      byDom.set(domain, (byDom.get(domain) ?? 0) + secs);
+    }
+
     const cls = resolveTargetClassification({
       targetType: 'domain',
       targetIdentifier: domain,
@@ -84,6 +98,9 @@ export function computeGoalProgressForWindow(
   return input.goals.map((goal) => {
     let totalSeconds = 0;
     let contributingSessions = 0;
+    const mappedDomainSet = new Set(
+      goal.mappedDomains.map((d) => d.trim().toLowerCase()).filter(Boolean)
+    );
 
     for (const appId of goal.mappedApplications) {
       const clean = appId.toLowerCase();
@@ -98,7 +115,16 @@ export function computeGoalProgressForWindow(
       }
       const stat = appSeconds.get(clean);
       if (stat) {
-        totalSeconds += stat.seconds;
+        let adjustedSecs = stat.seconds;
+        if (isBrowserApplicationId(clean) && mappedDomainSet.size > 0) {
+          const childMap = childDomainsByParentApp.get(clean);
+          if (childMap) {
+            for (const dom of mappedDomainSet) {
+              adjustedSecs = Math.max(0, adjustedSecs - (childMap.get(dom) ?? 0));
+            }
+          }
+        }
+        totalSeconds += adjustedSecs;
         contributingSessions += stat.sessions;
       }
     }

@@ -41,6 +41,7 @@ export type SidecarSpawner = (
 export interface ActivityMonitorServiceOptions {
   db: CompanionSqliteDatabase;
   petStateManager: PetStateManager;
+  isDev?: boolean;
   sidecarBinaryPath?: string;
   spawnSidecar?: SidecarSpawner;
   onDataUpdated?: (data: ActivityDashboardData) => void;
@@ -118,11 +119,14 @@ export class ActivityMonitorService {
   private inactiveSinceAtMs: number | null = null;
   private isLocked = false;
   private browserConnected = false;
-  private readonly diagnostics = new TrackingDiagnosticsRecorder();
+  private readonly diagnostics: TrackingDiagnosticsRecorder;
 
   constructor(options: ActivityMonitorServiceOptions) {
     this.db = options.db;
     this.petStateManager = options.petStateManager;
+    this.diagnostics = new TrackingDiagnosticsRecorder(
+      options.isDev ?? process.env.NODE_ENV !== 'production'
+    );
     this.sessionEngine = new SessionEngine(
       this.db,
       undefined,

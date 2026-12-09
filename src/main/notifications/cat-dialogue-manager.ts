@@ -102,7 +102,22 @@ export type SpeechDispatchDecision =
 
 const MAX_RECENT_HISTORY = 10;
 const MAX_DIAGNOSTIC_EVENTS = 60;
+const MAX_TRACKED_IDS = 500;
 const DEFAULT_SPEECH_TTL_MS = 30_000;
+
+function rememberBoundedId(set: Set<string>, id: string): void {
+  if (!id) return;
+  if (set.has(id)) {
+    set.delete(id);
+  }
+  set.add(id);
+  if (set.size > MAX_TRACKED_IDS) {
+    const oldest = set.values().next().value;
+    if (typeof oldest === 'string') {
+      set.delete(oldest);
+    }
+  }
+}
 
 export function mapCategoryToTriggerReason(
   category: DialogueCategory,
@@ -213,7 +228,7 @@ export class CatDialogueManager {
 
   public markNotificationSpoken(notificationId: string): void {
     if (notificationId.trim()) {
-      this.spokenNotificationIds.add(notificationId.trim());
+      rememberBoundedId(this.spokenNotificationIds, notificationId.trim());
     }
   }
 
@@ -894,7 +909,7 @@ export class CatDialogueManager {
       return rejectWith('return_greeting_not_configured');
     }
 
-    this.seenRequestIds.add(requestId);
+    rememberBoundedId(this.seenRequestIds, requestId);
     const request: QueuedSpeechRequest = {
       id: requestId,
       requestId,
@@ -917,7 +932,7 @@ export class CatDialogueManager {
       this.queuedHighPriority = null;
       this.activeRequest = request;
       if (request.notificationId) {
-        this.spokenNotificationIds.add(request.notificationId);
+        rememberBoundedId(this.spokenNotificationIds, request.notificationId);
       }
       this.recordEvent({
         event: 'request_accepted',
@@ -931,7 +946,7 @@ export class CatDialogueManager {
     if (!this.activeRequest) {
       this.activeRequest = request;
       if (request.notificationId) {
-        this.spokenNotificationIds.add(request.notificationId);
+        rememberBoundedId(this.spokenNotificationIds, request.notificationId);
       }
       this.recordEvent({
         event: 'request_accepted',
@@ -953,7 +968,7 @@ export class CatDialogueManager {
     if (request.priority === 'critical' && currentRank < PRIORITY_RANK.critical) {
       this.activeRequest = request;
       if (request.notificationId) {
-        this.spokenNotificationIds.add(request.notificationId);
+        rememberBoundedId(this.spokenNotificationIds, request.notificationId);
       }
       this.recordEvent({
         event: 'request_accepted',

@@ -1,4 +1,4 @@
-import { Notification, app, dialog, Menu, session, shell } from 'electron';
+import { Notification, app, dialog, Menu, powerMonitor, session, shell } from 'electron';
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
@@ -1365,15 +1365,18 @@ async function initializeCompanionApp(): Promise<void> {
       broadcastAppState();
     }
   });
-  void sapiVoice.warmUp();
+  const initialSoundSettings = normalizeCatSoundSettings(initialSettings);
   kokoroVoiceEngine.setCacheDir(join(userDataDir, 'models', 'kokoro'));
-  void kokoroVoiceEngine.warmUp().then((ready) => {
-    if (ready) {
-      lastAudioEngineUsed = 'kokoro_neural';
-      dialogueManager.setActiveVoiceProvider('kokoro_neural');
-      broadcastAppState();
-    }
-  });
+  if (!initialSoundSettings.muteAll && initialSoundSettings.catVoiceEnabled) {
+    void sapiVoice.warmUp();
+    void kokoroVoiceEngine.warmUp().then((ready) => {
+      if (ready) {
+        lastAudioEngineUsed = 'kokoro_neural';
+        dialogueManager.setActiveVoiceProvider('kokoro_neural');
+        broadcastAppState();
+      }
+    });
+  }
   dialogueManager.setLifecycleReady();
 
   dailyAggregationService = new DailyAggregationService({
@@ -1456,6 +1459,7 @@ async function initializeCompanionApp(): Promise<void> {
   activityService = new ActivityMonitorService({
     db,
     petStateManager,
+    isDev: !app.isPackaged,
     sidecarBinaryPath: resolveDefaultSidecarPath(appRootDir),
     isBrowserPipeConnected: () => browserPipeServer?.hasAuthenticatedClient() ?? false,
     isNativeHostManifestPresent: () => isNativeHostManifestPresent(nativeManifestPath),
@@ -1600,6 +1604,26 @@ async function initializeCompanionApp(): Promise<void> {
 
   await activityService.start();
   reviewSchedulerService.start();
+
+  // Defense-in-depth powerMonitor wiring alongside Windows sidecar events
+  // so sleep/wake and screen-lock transitions never leak inactive spans into sessions.
+  const emitOsPowerEvent = (
+    type: 'system_suspended' | 'system_resumed' | 'workstation_locked' | 'workstation_unlocked'
+  ) => {
+    if (isQuitting) return;
+    const nowIso = new Date().toISOString();
+    activityService?.ingestEvent({
+      protocol_version: 1,
+      event_id: `pm-${type}-${Date.now()}`,
+      type,
+      timestamp: nowIso,
+      payload: {},
+    });
+  };
+  powerMonitor.on('suspend', () => emitOsPowerEvent('system_suspended'));
+  powerMonitor.on('resume', () => emitOsPowerEvent('system_resumed'));
+  powerMonitor.on('lock-screen', () => emitOsPowerEvent('workstation_locked'));
+  powerMonitor.on('unlock-screen', () => emitOsPowerEvent('workstation_unlocked'));
 
   // Open Dashboard immediately on first run (for onboarding) or if startup greeting is suppressed;
   // during routine startup greeting, the floating Cat greets calmly without opening Dashboard or stealing focus.

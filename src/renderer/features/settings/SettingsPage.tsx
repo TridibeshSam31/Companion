@@ -752,7 +752,7 @@ export const SettingsPage: React.FC = () => {
               <p className="text-[11px] text-slate-400">
                 Paste the 32-character Extension ID from{' '}
                 <code className="font-mono text-slate-300">chrome://extensions</code>{' '}
-                after loading <code className="font-mono text-slate-300">extension/dist</code>.
+                after loading the extension folder shown below.
               </p>
               <div className="flex gap-2">
                 <input
