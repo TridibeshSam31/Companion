@@ -1,15 +1,37 @@
 import { app, Menu, session } from 'electron';
 import { join, resolve } from 'node:path';
-import { IPC_CHANNELS, type MonitorSettingsUpdate } from '@shared/ipc';
+import {
+  IPC_CHANNELS,
+  type ClassificationUpdateInput,
+  type DomainRuleInput,
+  type GoalCreateInput,
+  type GoalMappingsUpdateInput,
+  type GoalUpdateInput,
+  type MonitorSettingsUpdate,
+} from '@shared/ipc';
 import type {
   ActivityDashboardData,
+  ActivityFilterOptions,
   CompanionAppStateSnapshot,
   NavSection,
   PetMood,
 } from '@shared/types';
+import {
+  BrowserPipeServer,
+  type CompanionStatusPush,
+} from './browser/named-pipe-server';
+import {
+  NATIVE_HOST_NAME,
+  isNativeHostManifestPresent,
+  registerNativeMessagingHostWindows,
+  resolveNativeHostBinaryPath,
+} from './browser/native-host-registration';
 import { CompanionSqliteDatabase } from './database/sqlite-database';
 import { registerIpcHandlers, type CompanionIpcController } from './ipc';
-import { ActivityMonitorService, resolveDefaultSidecarPath } from './monitoring/activity-monitor-service';
+import {
+  ActivityMonitorService,
+  resolveDefaultSidecarPath,
+} from './monitoring/activity-monitor-service';
 import { NotificationCoordinator } from './notifications/notification-manager';
 import { PetStateManager } from './pet/pet-state-manager';
 import { TrayManager } from './tray/tray-manager';
@@ -23,7 +45,6 @@ const rendererIndexPath = resolve(__dirname, '../renderer/index.html');
 const rendererPetPath = resolve(__dirname, '../renderer/pet.html');
 const appRootDir = resolve(__dirname, '../..');
 
-// Ensure single instance on Windows so launching again focuses the existing dashboard.
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
@@ -35,12 +56,27 @@ const petStateManager = new PetStateManager();
 
 let db: CompanionSqliteDatabase | null = null;
 let activityService: ActivityMonitorService | null = null;
+let browserPipeServer: BrowserPipeServer | null = null;
 let trayManager: TrayManager | null = null;
 let petManager: PetWindowManager | null = null;
 let dashboardManager: DashboardWindowManager | null = null;
 
 function isTrackingActive(): boolean {
   return activityService?.getMonitoringStatus() === 'active';
+}
+
+function buildBrowserStatusPush(): CompanionStatusPush {
+  const settings = db?.getUserSettings();
+  const data = activityService?.getDashboardData();
+  return {
+    type: 'companion_status',
+    connected: true,
+    tracking_enabled: settings?.trackingEnabled ?? true,
+    browser_tracking_enabled: settings?.browserTrackingEnabled ?? true,
+    paused: activityService?.getMonitoringStatus() === 'paused',
+    today_browser_seconds: data?.todaySummary.browserActiveSeconds ?? 0,
+    excluded_domains: data?.excludedDomains ?? [],
+  };
 }
 
 function broadcastAppState(): CompanionAppStateSnapshot {
@@ -52,7 +88,9 @@ function broadcastAppState(): CompanionAppStateSnapshot {
     petManager?.isVisible() ?? false,
     activityService?.getMonitoringStatus() ?? 'starting',
     settings?.trackingEnabled ?? true,
-    activityService?.getMonitoringError() ?? null
+    activityService?.getMonitoringError() ?? null,
+    settings?.browserTrackingEnabled ?? true,
+    activityService?.getBrowserConnectionStatus() ?? 'disconnected'
   );
   trayManager?.refresh(snapshot.petVisible, isTrackingActive());
 
@@ -66,6 +104,7 @@ function broadcastAppState(): CompanionAppStateSnapshot {
 
 function broadcastActivityData(data: ActivityDashboardData): void {
   broadcastAppState();
+  browserPipeServer?.broadcastStatus(buildBrowserStatusPush());
   for (const win of [dashboardManager?.getWindow(), petManager?.getWindow()]) {
     if (win && !win.isDestroyed()) {
       win.webContents.send(IPC_CHANNELS.ACTIVITY_DATA_UPDATED, data);
@@ -114,7 +153,9 @@ const controller: CompanionIpcController = {
       petManager?.isVisible() ?? false,
       activityService?.getMonitoringStatus() ?? 'starting',
       settings?.trackingEnabled ?? true,
-      activityService?.getMonitoringError() ?? null
+      activityService?.getMonitoringError() ?? null,
+      settings?.browserTrackingEnabled ?? true,
+      activityService?.getBrowserConnectionStatus() ?? 'disconnected'
     );
   },
   dismissInvitation: () => {
@@ -136,11 +177,11 @@ const controller: CompanionIpcController = {
     }
     return broadcastAppState();
   },
-  getActivityData: () => {
+  getActivityData: (filters?: ActivityFilterOptions) => {
     if (!activityService) {
       throw new Error('ActivityMonitorService is not initialized');
     }
-    return activityService.getDashboardData();
+    return activityService.getDashboardData(filters);
   },
   pauseTracking: () => {
     if (!activityService) {
@@ -165,6 +206,83 @@ const controller: CompanionIpcController = {
       throw new Error('ActivityMonitorService is not initialized');
     }
     return activityService.updateMonitorSettings(update);
+  },
+  setBrowserTrackingEnabled: (enabled: boolean) => {
+    if (!activityService) {
+      throw new Error('ActivityMonitorService is not initialized');
+    }
+    return activityService.setBrowserTrackingEnabled(enabled);
+  },
+  clearBrowserHistory: () => {
+    if (!activityService) {
+      throw new Error('ActivityMonitorService is not initialized');
+    }
+    return activityService.clearBrowserHistory();
+  },
+  setClassification: (input: ClassificationUpdateInput) => {
+    if (!activityService) {
+      throw new Error('ActivityMonitorService is not initialized');
+    }
+    return activityService.setClassification(input);
+  },
+  resetClassification: (targetType, targetIdentifier) => {
+    if (!activityService) {
+      throw new Error('ActivityMonitorService is not initialized');
+    }
+    return activityService.resetClassification(targetType, targetIdentifier);
+  },
+  upsertDomainRule: (rule: DomainRuleInput) => {
+    if (!activityService) {
+      throw new Error('ActivityMonitorService is not initialized');
+    }
+    return activityService.upsertDomainRule(rule);
+  },
+  deleteDomainRule: (domainPattern: string) => {
+    if (!activityService) {
+      throw new Error('ActivityMonitorService is not initialized');
+    }
+    return activityService.deleteDomainRule(domainPattern);
+  },
+  createGoal: (input: GoalCreateInput) => {
+    if (!activityService) {
+      throw new Error('ActivityMonitorService is not initialized');
+    }
+    return activityService.createGoal(input);
+  },
+  updateGoal: (input: GoalUpdateInput) => {
+    if (!activityService) {
+      throw new Error('ActivityMonitorService is not initialized');
+    }
+    return activityService.updateGoal(input);
+  },
+  deleteGoal: (goalId: string) => {
+    if (!activityService) {
+      throw new Error('ActivityMonitorService is not initialized');
+    }
+    return activityService.deleteGoal(goalId);
+  },
+  setGoalMappings: (input: GoalMappingsUpdateInput) => {
+    if (!activityService) {
+      throw new Error('ActivityMonitorService is not initialized');
+    }
+    return activityService.setGoalMappings(input);
+  },
+  registerNativeHost: (extensionId: string) => {
+    const manifestPath = join(
+      app.getPath('userData'),
+      'native-messaging',
+      `${NATIVE_HOST_NAME}.json`
+    );
+    const hostExePath = resolveNativeHostBinaryPath(appRootDir);
+    const result = registerNativeMessagingHostWindows({
+      manifestPath,
+      hostExePath,
+      extensionId,
+    });
+    if (activityService) {
+      broadcastActivityData(activityService.getDashboardData());
+    }
+    return result;
   },
   openPetContextMenu: () => {
     const petWin = petManager?.getWindow();
@@ -216,21 +334,46 @@ function installSecurityHeaders(): void {
 async function initializeCompanionApp(): Promise<void> {
   installSecurityHeaders();
 
-  // 1 & 2. Initialize SQLite and run migrations.
-  const dbPath = join(app.getPath('userData'), 'companion.db');
+  const userDataDir = app.getPath('userData');
+  const dbPath = join(userDataDir, 'companion.db');
+  const nativeManifestPath = join(
+    userDataDir,
+    'native-messaging',
+    `${NATIVE_HOST_NAME}.json`
+  );
+
   db = new CompanionSqliteDatabase(dbPath);
   await db.initialize();
   const initialSettings = db.getUserSettings();
 
-  // 3. Create monitoring service (recovers unfinished sessions and checks tracking preference).
   activityService = new ActivityMonitorService({
     db,
     petStateManager,
     sidecarBinaryPath: resolveDefaultSidecarPath(appRootDir),
+    isBrowserPipeConnected: () => browserPipeServer?.hasAuthenticatedClient() ?? false,
+    isNativeHostManifestPresent: () => isNativeHostManifestPresent(nativeManifestPath),
     onDataUpdated: (data) => {
       broadcastActivityData(data);
     },
   });
+
+  browserPipeServer = new BrowserPipeServer({
+    userDataDir,
+    onBrowserEvent: (event) => {
+      activityService?.ingestBrowserEvent(event);
+    },
+    onControlCommand: (command) => {
+      if (command === 'open_dashboard') {
+        controller.openDashboard('activity');
+      } else if (command === 'pause') {
+        controller.pauseTracking?.();
+      } else if (command === 'resume') {
+        controller.resumeTracking?.();
+      }
+    },
+    getStatusPayload: () => buildBrowserStatusPush(),
+  });
+  await browserPipeServer.start();
 
   petManager = new PetWindowManager({
     preloadPath,
@@ -281,13 +424,13 @@ async function initializeCompanionApp(): Promise<void> {
   petManager.create();
   dashboardManager.openOrFocus('overview');
 
-  // 4, 5 & 6. Recover unfinished sessions, start monitoring if enabled, and publish status.
   await activityService.start();
   broadcastAppState();
 }
 
 function performGracefulShutdown(): void {
   isQuitting = true;
+  void browserPipeServer?.stop();
   activityService?.shutdown();
   trayManager?.destroy();
   petManager?.destroy();

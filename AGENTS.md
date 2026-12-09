@@ -19,22 +19,22 @@ Intended audience: **students and developers** seeking a calm, trustworthy, non-
 - Native system tray integration (`Open Dashboard`, `Show Pet`, `Hide Pet`, `Settings`, `Quit`) so the companion feels native to Windows.
 - Display-boundary aware positioning so the floating pet stays within visible monitor work areas.
 
-### Current Phase Boundaries (Phase 1 Active)
-**Authorized in Phase 1:**
-- Everything in Phase 0, plus:
-- Native Rust Windows activity monitor sidecar (`native/activity-monitor/`) using Win32 foreground/idle/session/power APIs over versioned JSON Lines stdio.
-- Electron `ActivityMonitorService`, deterministic `SessionEngine`, `PetStateManager`, and local SQLite persistence (`sql.js` in `src/main/database/`).
-- Real activity views (`Overview`, `Activity`, `Applications`, `Insights`, `Settings`), tracking pause/resume/threshold controls, pet context menu, and enhanced orange cat states (`happy`, `curious`, `sleeping`, `concerned`, `resting`).
+### Current Phase Boundaries (Phase 2 Active)
+**Authorized in Phase 2:**
+- Everything in Phase 0 and Phase 1, plus:
+- Chrome Manifest V3 extension (`extension/`) tracking active, focused, non-incognito normalized hostnames only (never full URLs, query strings, titles, or page content).
+- Native Messaging Host (`native/native-host/`), authenticated local Windows Named Pipe (`BrowserPipeServer`), and `HKCU` Windows Native Messaging Host registry registration.
+- SQLite v2 persistence (`browser_sessions`, `domain_rules`, `browser_connections`, `activity_classifications`, `goals`, `goal_mappings`), parent-child attribution (`BrowserSessionEngine` without double counting), user classification rules/overrides, and explicit app/domain goal mappings.
+- Dashboard `Websites` view, unified `Activity` timeline with nested browser domains & filters, `Applications` classification & browser domain breakdown, persisted `Goals` with mappings, and `Settings` browser privacy/exclusion/history-clear controls.
 
-**Strictly Prohibited in Phase 1 (Future Phases Only):**
-- Chrome/Edge/Firefox browser extensions or browser domain/URL collection.
-- AI/LLM API integration or automated daily reflection synthesis.
+**Strictly Prohibited in Phase 2 (Future Phases Only):**
+- AI/LLM API integration or automated daily reflection synthesis / 10 PM reports.
 - Cloud backends, authentication, PostgreSQL, Redis, or multi-device sync.
-- Keylogging, window title capture, screenshots, clipboard reading, or private message scraping.
+- Keylogging, window title capture, screenshots, clipboard reading, full URL capture, or private message scraping.
 
 ### Future Roadmap (Summary)
-- **Phase 1 (Current):** Local SQLite persistence, persisted settings/pet position, and opt-in/pausable local Windows foreground executable/idle/lock/sleep tracking.
-- **Phase 2:** Browser domain categorization integration (opt-in) and goal-to-activity mapping.
+- **Phase 1 (Completed):** Local SQLite persistence, persisted settings/pet position, and opt-in/pausable local Windows foreground executable/idle/lock/sleep tracking.
+- **Phase 2 (Current):** Opt-in Chrome domain attribution, activity classification, and explicit goal-to-activity mapping.
 - **Phase 3:** Scheduled 10 PM daily review triggers and opt-in AI/LLM reflection synthesis.
 - **Phase 4:** Installer, auto-update, packaging, and polish for public release.
 

@@ -9,6 +9,7 @@ export interface CategoryTotals {
   learning: number;
   entertainment: number;
   communication: number;
+  neutral: number;
   unknown: number;
 }
 
@@ -30,6 +31,7 @@ export function computeCategoryTotals(
     learning: 0,
     entertainment: 0,
     communication: 0,
+    neutral: 0,
     unknown: 0,
   };
 
@@ -51,6 +53,7 @@ export function computeOverviewSummary(
     categoryTotals.learning +
     categoryTotals.entertainment +
     categoryTotals.communication +
+    categoryTotals.neutral +
     categoryTotals.unknown;
 
   // Goal-aligned time sums productive + learning demo categories so category edits reflect live.

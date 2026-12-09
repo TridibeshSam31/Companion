@@ -1,17 +1,30 @@
 import { ipcRenderer, type IpcRendererEvent } from 'electron';
 import {
   IPC_CHANNELS,
+  isValidActivityCategory,
+  isValidActivityFilters,
   isValidBoolean,
+  isValidClassificationUpdate,
+  isValidDomainRuleInput,
+  isValidGoalCreateInput,
+  isValidGoalMappingsUpdate,
+  isValidGoalUpdateInput,
   isValidMonitorSettingsUpdate,
   isValidNavSection,
   isValidPetMood,
   isValidPetMoveDelta,
+  type ClassificationUpdateInput,
   type CompanionBridgeApi,
+  type DomainRuleInput,
+  type GoalCreateInput,
+  type GoalMappingsUpdateInput,
+  type GoalUpdateInput,
   type MonitorSettingsUpdate,
   type PetMoveDelta,
 } from '@shared/ipc';
 import type {
   ActivityDashboardData,
+  ActivityFilterOptions,
   CompanionAppStateSnapshot,
   NavSection,
   PetMood,
@@ -63,7 +76,14 @@ export function createCompanionBridgeApi(
     dismissInvitation: () => ipc.invoke(IPC_CHANNELS.DISMISS_INVITATION),
     acceptInvitation: () => ipc.invoke(IPC_CHANNELS.ACCEPT_INVITATION),
     triggerDemoInvitation: () => ipc.invoke(IPC_CHANNELS.TRIGGER_DEMO_INVITATION),
-    getActivityData: () => ipc.invoke(IPC_CHANNELS.GET_ACTIVITY_DATA),
+
+    getActivityData: (filters?: ActivityFilterOptions) => {
+      if (filters !== undefined && !isValidActivityFilters(filters)) {
+        return Promise.reject(new TypeError('Invalid activity filters'));
+      }
+      return ipc.invoke(IPC_CHANNELS.GET_ACTIVITY_DATA, filters);
+    },
+
     pauseTracking: () => ipc.invoke(IPC_CHANNELS.PAUSE_TRACKING),
     resumeTracking: () => ipc.invoke(IPC_CHANNELS.RESUME_TRACKING),
 
@@ -82,6 +102,86 @@ export function createCompanionBridgeApi(
     },
 
     openPetContextMenu: () => ipc.invoke(IPC_CHANNELS.OPEN_PET_CONTEXT_MENU),
+
+    setBrowserTrackingEnabled: (enabled: boolean) => {
+      if (!isValidBoolean(enabled)) {
+        return Promise.reject(new TypeError('Invalid browser tracking enabled boolean'));
+      }
+      return ipc.invoke(IPC_CHANNELS.SET_BROWSER_TRACKING_ENABLED, enabled);
+    },
+
+    clearBrowserHistory: () => ipc.invoke(IPC_CHANNELS.CLEAR_BROWSER_HISTORY),
+
+    setClassification: (input: ClassificationUpdateInput) => {
+      if (!isValidClassificationUpdate(input)) {
+        return Promise.reject(new TypeError('Invalid classification payload'));
+      }
+      return ipc.invoke(IPC_CHANNELS.SET_CLASSIFICATION, input);
+    },
+
+    resetClassification: (targetType, targetIdentifier) => {
+      if (
+        (targetType !== 'domain' && targetType !== 'application') ||
+        typeof targetIdentifier !== 'string' ||
+        !targetIdentifier.trim()
+      ) {
+        return Promise.reject(new TypeError('Invalid resetClassification payload'));
+      }
+      return ipc.invoke(
+        IPC_CHANNELS.RESET_CLASSIFICATION,
+        targetType,
+        targetIdentifier
+      );
+    },
+
+    upsertDomainRule: (rule: DomainRuleInput) => {
+      if (!isValidDomainRuleInput(rule)) {
+        return Promise.reject(new TypeError('Invalid domain rule payload'));
+      }
+      return ipc.invoke(IPC_CHANNELS.UPSERT_DOMAIN_RULE, rule);
+    },
+
+    deleteDomainRule: (domainPattern: string) => {
+      if (typeof domainPattern !== 'string' || !domainPattern.trim()) {
+        return Promise.reject(new TypeError('Invalid domain pattern'));
+      }
+      return ipc.invoke(IPC_CHANNELS.DELETE_DOMAIN_RULE, domainPattern);
+    },
+
+    createGoal: (input: GoalCreateInput) => {
+      if (!isValidGoalCreateInput(input)) {
+        return Promise.reject(new TypeError('Invalid createGoal payload'));
+      }
+      return ipc.invoke(IPC_CHANNELS.CREATE_GOAL, input);
+    },
+
+    updateGoal: (input: GoalUpdateInput) => {
+      if (!isValidGoalUpdateInput(input)) {
+        return Promise.reject(new TypeError('Invalid updateGoal payload'));
+      }
+      return ipc.invoke(IPC_CHANNELS.UPDATE_GOAL, input);
+    },
+
+    deleteGoal: (goalId: string) => {
+      if (typeof goalId !== 'string' || !goalId.trim()) {
+        return Promise.reject(new TypeError('Invalid goalId'));
+      }
+      return ipc.invoke(IPC_CHANNELS.DELETE_GOAL, goalId);
+    },
+
+    setGoalMappings: (input: GoalMappingsUpdateInput) => {
+      if (!isValidGoalMappingsUpdate(input)) {
+        return Promise.reject(new TypeError('Invalid goal mappings payload'));
+      }
+      return ipc.invoke(IPC_CHANNELS.SET_GOAL_MAPPINGS, input);
+    },
+
+    registerNativeHost: (extensionId: string) => {
+      if (typeof extensionId !== 'string' || !/^[a-p]{32}$/.test(extensionId.trim())) {
+        return Promise.reject(new TypeError('Invalid Chrome Extension ID'));
+      }
+      return ipc.invoke(IPC_CHANNELS.REGISTER_NATIVE_HOST, extensionId.trim());
+    },
 
     onAppStateChanged: (listener: (snapshot: CompanionAppStateSnapshot) => void) => {
       const wrapped = (
@@ -129,3 +229,6 @@ export function createCompanionBridgeApi(
     },
   };
 }
+
+// Re-export type guard check so unused import check stays clean
+void isValidActivityCategory;

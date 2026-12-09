@@ -1,14 +1,29 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import type { BrowserEvent } from '@shared/browser-protocol';
 import type {
+  ActivityCategory,
   ActivityDashboardData,
+  ActivityFilterOptions,
+  BrowserConnectionStatus,
   MonitoringStatus,
   PetMood,
 } from '@shared/types';
-import type { MonitorSettingsUpdate } from '@shared/ipc';
-import { CompanionSqliteDatabase } from '../database/sqlite-database';
+import type {
+  ClassificationUpdateInput,
+  DomainRuleInput,
+  GoalCreateInput,
+  GoalMappingsUpdateInput,
+  GoalUpdateInput,
+  MonitorSettingsUpdate,
+} from '@shared/ipc';
+import {
+  CompanionSqliteDatabase,
+  resolveDateFilterRange,
+} from '../database/sqlite-database';
 import { PetStateManager } from '../pet/pet-state-manager';
+import { BrowserSessionEngine } from './browser-session-engine';
 import {
   parseSidecarEventLine,
   serializeControlCommand,
@@ -27,6 +42,8 @@ export interface ActivityMonitorServiceOptions {
   sidecarBinaryPath?: string;
   spawnSidecar?: SidecarSpawner;
   onDataUpdated?: (data: ActivityDashboardData) => void;
+  isBrowserPipeConnected?: () => boolean;
+  isNativeHostManifestPresent?: () => boolean;
   now?: () => Date;
 }
 
@@ -72,10 +89,13 @@ export function getLocalDayStartIso(date: Date = new Date()): string {
 export class ActivityMonitorService {
   private readonly db: CompanionSqliteDatabase;
   private readonly sessionEngine: SessionEngine;
+  private readonly browserSessionEngine: BrowserSessionEngine;
   private readonly petStateManager: PetStateManager;
   private readonly sidecarBinaryPath: string;
   private readonly spawnSidecar: SidecarSpawner;
   private readonly onDataUpdated?: (data: ActivityDashboardData) => void;
+  private readonly isBrowserPipeConnected: () => boolean;
+  private readonly isNativeHostManifestPresent: () => boolean;
   private readonly now: () => Date;
 
   private child: ChildProcessWithoutNullStreams | null = null;
@@ -89,11 +109,25 @@ export class ActivityMonitorService {
   private restartTimer: NodeJS.Timeout | null = null;
   private isIdle = false;
   private isLocked = false;
+  private browserConnected = false;
 
   constructor(options: ActivityMonitorServiceOptions) {
     this.db = options.db;
     this.petStateManager = options.petStateManager;
-    this.sessionEngine = new SessionEngine(this.db);
+    this.sessionEngine = new SessionEngine(
+      this.db,
+      undefined,
+      (endedAtIso, endReason) => {
+        this.browserSessionEngine.closeActiveDomainForParentEvent(
+          endedAtIso,
+          endReason
+        );
+      }
+    );
+    this.browserSessionEngine = new BrowserSessionEngine(
+      this.db,
+      this.sessionEngine
+    );
     this.sidecarBinaryPath =
       options.sidecarBinaryPath ?? resolveDefaultSidecarPath(process.cwd());
     this.spawnSidecar =
@@ -104,6 +138,9 @@ export class ActivityMonitorService {
           windowsHide: true,
         }));
     this.onDataUpdated = options.onDataUpdated;
+    this.isBrowserPipeConnected = options.isBrowserPipeConnected ?? (() => false);
+    this.isNativeHostManifestPresent =
+      options.isNativeHostManifestPresent ?? (() => false);
     this.now = options.now ?? (() => new Date());
   }
 
@@ -113,6 +150,20 @@ export class ActivityMonitorService {
 
   public getMonitoringError(): string | null {
     return this.monitoringError;
+  }
+
+  public getBrowserConnectionStatus(): BrowserConnectionStatus {
+    const settings = this.db.getUserSettings();
+    if (!settings.browserTrackingEnabled || !settings.trackingEnabled) {
+      return 'paused';
+    }
+    if (this.monitoringStatus === 'paused') {
+      return 'paused';
+    }
+    if (this.browserConnected || this.isBrowserPipeConnected()) {
+      return 'connected';
+    }
+    return this.isNativeHostManifestPresent() ? 'disconnected' : 'unavailable';
   }
 
   public async start(): Promise<ActivityDashboardData> {
@@ -213,7 +264,6 @@ export class ActivityMonitorService {
           return;
         }
 
-        // Unexpected sidecar exit: recover open session and schedule controlled restart.
         this.db.recoverUnfinishedSessions(this.now().toISOString());
         this.monitoringStatus = 'error';
         this.monitoringError = `Activity monitor exited unexpectedly (code=${String(code)}, signal=${String(signal)}).`;
@@ -315,6 +365,22 @@ export class ActivityMonitorService {
     }
   }
 
+  public ingestBrowserEvent(event: BrowserEvent): boolean {
+    if (event.type === 'browser_connected') {
+      this.browserConnected = true;
+    } else if (event.type === 'browser_disconnected') {
+      this.browserConnected = false;
+    } else {
+      this.browserConnected = true;
+    }
+
+    const changed = this.browserSessionEngine.processEvent(event);
+    if (changed) {
+      this.emitUpdate(this.getDashboardData());
+    }
+    return changed;
+  }
+
   private sendCommandToSidecar(cmd: Parameters<typeof serializeControlCommand>[0]): void {
     if (!this.child || this.child.killed || !this.child.stdin.writable) {
       return;
@@ -327,7 +393,9 @@ export class ActivityMonitorService {
   }
 
   public pause(): ActivityDashboardData {
-    this.sessionEngine.pause(this.now().toISOString());
+    const nowIso = this.now().toISOString();
+    this.browserSessionEngine.closeActiveDomainForParentEvent(nowIso, 'tracking_paused');
+    this.sessionEngine.pause(nowIso);
     this.sendCommandToSidecar({ protocol_version: 1, command: 'pause' });
     this.monitoringStatus = 'paused';
     this.isIdle = false;
@@ -366,6 +434,107 @@ export class ActivityMonitorService {
     return this.pause();
   }
 
+  public setBrowserTrackingEnabled(enabled: boolean): ActivityDashboardData {
+    this.db.updateUserSettings({ browserTrackingEnabled: enabled });
+    if (!enabled) {
+      this.browserSessionEngine.closeActiveDomainForParentEvent(
+        this.now().toISOString(),
+        'tracking_paused'
+      );
+    }
+    const data = this.getDashboardData();
+    this.emitUpdate(data);
+    return data;
+  }
+
+  public clearBrowserHistory(): ActivityDashboardData {
+    this.browserSessionEngine.closeActiveDomainForParentEvent(
+      this.now().toISOString(),
+      'tracking_paused'
+    );
+    this.db.clearBrowserHistory();
+    const data = this.getDashboardData();
+    this.emitUpdate(data);
+    return data;
+  }
+
+  public setClassification(input: ClassificationUpdateInput): ActivityDashboardData {
+    this.db.setClassification(
+      input.targetType,
+      input.targetIdentifier,
+      input.category,
+      'user_override'
+    );
+    const data = this.getDashboardData();
+    this.emitUpdate(data);
+    return data;
+  }
+
+  public resetClassification(
+    targetType: 'domain' | 'application',
+    targetIdentifier: string
+  ): ActivityDashboardData {
+    this.db.resetClassification(targetType, targetIdentifier);
+    const data = this.getDashboardData();
+    this.emitUpdate(data);
+    return data;
+  }
+
+  public upsertDomainRule(rule: DomainRuleInput): ActivityDashboardData {
+    this.db.upsertDomainRule(rule);
+    if (!rule.isEnabled) {
+      const activeDomain = this.browserSessionEngine.getOpenDomain()?.domain;
+      if (activeDomain && activeDomain === rule.domainPattern.toLowerCase()) {
+        this.browserSessionEngine.closeActiveDomainForParentEvent(
+          this.now().toISOString(),
+          'domain_excluded'
+        );
+      }
+    }
+    const data = this.getDashboardData();
+    this.emitUpdate(data);
+    return data;
+  }
+
+  public deleteDomainRule(domainPattern: string): ActivityDashboardData {
+    this.db.deleteDomainRule(domainPattern);
+    const data = this.getDashboardData();
+    this.emitUpdate(data);
+    return data;
+  }
+
+  public createGoal(input: GoalCreateInput): ActivityDashboardData {
+    this.db.createGoal(input);
+    const data = this.getDashboardData();
+    this.emitUpdate(data);
+    return data;
+  }
+
+  public updateGoal(input: GoalUpdateInput): ActivityDashboardData {
+    this.db.updateGoal(input);
+    const data = this.getDashboardData();
+    this.emitUpdate(data);
+    return data;
+  }
+
+  public deleteGoal(goalId: string): ActivityDashboardData {
+    this.db.deleteGoal(goalId);
+    const data = this.getDashboardData();
+    this.emitUpdate(data);
+    return data;
+  }
+
+  public setGoalMappings(input: GoalMappingsUpdateInput): ActivityDashboardData {
+    this.db.setGoalMappings(
+      input.goalId,
+      input.mappedApplications,
+      input.mappedDomains
+    );
+    const data = this.getDashboardData();
+    this.emitUpdate(data);
+    return data;
+  }
+
   public updateMonitorSettings(update: MonitorSettingsUpdate): ActivityDashboardData {
     const next = this.db.updateUserSettings({
       idleThresholdSeconds: update.idleThresholdSeconds,
@@ -382,6 +551,13 @@ export class ActivityMonitorService {
     return data;
   }
 
+  public getApplicationCategoryForFilter(appId: string): ActivityCategory {
+    const match = this.db
+      .getApplicationsSummary()
+      .find((a) => a.id.toLowerCase() === appId.toLowerCase());
+    return match?.category ?? 'unknown';
+  }
+
   private syncPetState(): PetMood {
     const settings = this.db.getUserSettings();
     return this.petStateManager.syncFromMonitoring({
@@ -392,28 +568,58 @@ export class ActivityMonitorService {
     });
   }
 
-  public getDashboardData(): ActivityDashboardData {
+  public getDashboardData(filters?: ActivityFilterOptions): ActivityDashboardData {
     const nowDate = this.now();
     const nowIso = nowDate.toISOString();
-    const dayStartIso = getLocalDayStartIso(nowDate);
+    const range = resolveDateFilterRange(filters, nowDate);
+    const effectiveEndIso = filters?.datePreset === 'yesterday' ? range.endIso : nowIso;
 
     const settings = this.db.getUserSettings();
-    const todaySummary = this.db.getTodaySummary(dayStartIso, nowIso);
-    const applications = this.db.getApplicationsSummary(dayStartIso, nowIso);
-    const recentSessions = this.db.getRecentSessions(40, nowIso);
+    const todaySummary = this.db.getTodaySummary(range.startIso, effectiveEndIso);
+    const categoryTotalsSeconds = this.db.getCategoryBreakdown(
+      range.startIso,
+      effectiveEndIso
+    );
+    const applications = this.db.getApplicationsSummary(range.startIso, effectiveEndIso);
+    const websites = this.db.getWebsitesSummary(range.startIso, effectiveEndIso);
+    const recentSessions = this.db.getRecentSessions(60, effectiveEndIso, filters);
+    const browserSessionsByParent = this.db.getBrowserSessionsByParent(
+      recentSessions.map((s) => s.id),
+      effectiveEndIso
+    );
+    const domainRules = this.db.getDomainRules();
+    const classifications = this.db.getClassifications();
+    const goals = this.db.getGoals(range.startIso, effectiveEndIso);
+    const excludedDomains = this.db.getExcludedDomains();
+
     const currentApplication =
       this.monitoringStatus === 'active'
         ? this.db.getCurrentOpenForeground()
+        : null;
+    const activeBrowserDomain =
+      this.monitoringStatus === 'active' && settings.browserTrackingEnabled
+        ? this.db.getActiveBrowserDomain()
         : null;
 
     return {
       monitoringStatus: this.monitoringStatus,
       monitoringError: this.monitoringError,
       databaseError: this.databaseError,
+      browserTrackingEnabled: settings.browserTrackingEnabled,
+      browserConnectionStatus: this.getBrowserConnectionStatus(),
+      nativeHostManifestRegistered: this.isNativeHostManifestPresent(),
       currentApplication,
+      activeBrowserDomain,
       todaySummary,
+      categoryTotalsSeconds,
       applications,
+      websites,
       recentSessions,
+      browserSessionsByParent,
+      domainRules,
+      classifications,
+      goals,
+      excludedDomains,
       settings,
       petMood: this.petStateManager.getMood(),
     };
@@ -435,8 +641,15 @@ export class ActivityMonitorService {
       this.restartTimer = null;
     }
 
+    const nowIso = this.now().toISOString();
     try {
-      this.sessionEngine.shutdown(this.now().toISOString());
+      this.browserSessionEngine.shutdown(nowIso);
+    } catch (error) {
+      console.error('[ActivityMonitorService] Error closing browser sessions on shutdown:', error);
+    }
+
+    try {
+      this.sessionEngine.shutdown(nowIso);
     } catch (error) {
       console.error('[ActivityMonitorService] Error closing sessions on shutdown:', error);
     }

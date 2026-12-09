@@ -335,6 +335,8 @@ describe('IPC Validation, Preload Bridge, & Notification Coordinator', () => {
       activeSection: 'overview' as const,
       monitoringStatus: 'active' as const,
       trackingEnabled: true,
+      browserTrackingEnabled: true,
+      browserConnectionStatus: 'connected' as const,
       monitoringError: null,
     };
 

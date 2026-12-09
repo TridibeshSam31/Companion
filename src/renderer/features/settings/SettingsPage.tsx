@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Bell,
+  Chrome,
   Database,
   Info,
   Palette,
@@ -8,6 +9,7 @@ import {
   PlayCircle,
   ShieldCheck,
   Sliders,
+  Trash2,
 } from 'lucide-react';
 import { useCompanionState } from '@renderer/app/CompanionStateContext';
 import { Card, CardHeader } from '@renderer/components/Card';
@@ -69,11 +71,47 @@ export const SettingsPage: React.FC = () => {
     pauseTracking,
     resumeTracking,
     setTrackingEnabled,
+    setBrowserTrackingEnabled,
+    clearBrowserHistory,
+    upsertDomainRule,
+    deleteDomainRule,
+    registerNativeHost,
     updateMonitorSettings,
   } = useCompanionState();
 
+  const [extensionIdInput, setExtensionIdInput] = useState('');
+  const [hostRegisterStatus, setHostRegisterStatus] = useState<string | null>(
+    null,
+  );
+  const [excludeDomainInput, setExcludeDomainInput] = useState('');
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
+
   const persisted = activityData.settings;
   const isTrackingActive = activityData.monitoringStatus === 'active';
+
+  const handleRegisterHost = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!extensionIdInput.trim()) {
+      return;
+    }
+    const result = await registerNativeHost(extensionIdInput.trim());
+    setHostRegisterStatus(result.message);
+  };
+
+  const handleAddExcludedDomain = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const trimmed = excludeDomainInput.trim().toLowerCase();
+    if (!trimmed) {
+      return;
+    }
+    await upsertDomainRule({
+      domainPattern: trimmed,
+      displayName: trimmed,
+      category: 'neutral',
+      isEnabled: false,
+    });
+    setExcludeDomainInput('');
+  };
 
   return (
     <div className="space-y-5">
@@ -209,6 +247,162 @@ export const SettingsPage: React.FC = () => {
         </Card>
       </div>
 
+      {/* Browser Domain Intelligence & Native Messaging */}
+      <Card className="border-orange-500/20">
+        <CardHeader
+          title="Browser Domain Tracking & Native Messaging"
+          subtitle="Opt-in Chrome domain attribution via authenticated local Windows Named Pipe"
+          rightSlot={
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-surface-950 px-3 py-1 font-mono text-xs text-slate-200">
+              <Chrome className="h-3.5 w-3.5 text-orange-400" aria-hidden="true" />
+              Status: {activityData.browserConnectionStatus}
+            </span>
+          }
+        />
+
+        <div className="space-y-4">
+          <ToggleRow
+            id="setting-browser-tracking-enabled"
+            label="Enable Chrome active-tab domain tracking"
+            description="Records normalized website hostnames only (e.g. github.com) while Chrome is focused and not incognito."
+            checked={activityData.browserTrackingEnabled}
+            onChange={(checked) => void setBrowserTrackingEnabled(checked)}
+            badgeText="PERSISTED"
+          />
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {/* Native Messaging Host Registration */}
+            <form
+              onSubmit={(e) => void handleRegisterHost(e)}
+              className="space-y-2.5 rounded-xl border border-white/10 bg-surface-950/65 p-3.5"
+            >
+              <label
+                htmlFor="native-host-ext-id"
+                className="block text-xs font-semibold text-white"
+              >
+                Chrome Extension ID (Windows HKCU Native Host Registration)
+              </label>
+              <p className="text-[11px] text-slate-400">
+                Paste the 32-character Extension ID from{' '}
+                <code className="font-mono text-slate-300">chrome://extensions</code>{' '}
+                after loading <code className="font-mono text-slate-300">extension/dist</code>.
+              </p>
+              <div className="flex gap-2">
+                <input
+                  id="native-host-ext-id"
+                  type="text"
+                  value={extensionIdInput}
+                  onChange={(e) => setExtensionIdInput(e.target.value)}
+                  placeholder="32 lowercase letters (a-p)"
+                  className="flex-1 rounded-xl border border-white/10 bg-surface-900 px-3 py-1.5 font-mono text-xs text-white placeholder-slate-500 focus:border-orange-400 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="rounded-xl bg-orange-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-orange-400"
+                >
+                  Register Host
+                </button>
+              </div>
+              {hostRegisterStatus && (
+                <p className="text-[11px] text-orange-200">{hostRegisterStatus}</p>
+              )}
+            </form>
+
+            {/* Excluded Domains & Clear History */}
+            <div className="space-y-3 rounded-xl border border-white/10 bg-surface-950/65 p-3.5">
+              <form
+                onSubmit={(e) => void handleAddExcludedDomain(e)}
+                className="space-y-2"
+              >
+                <label
+                  htmlFor="exclude-domain-input"
+                  className="block text-xs font-semibold text-white"
+                >
+                  Excluded Domains
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id="exclude-domain-input"
+                    type="text"
+                    value={excludeDomainInput}
+                    onChange={(e) => setExcludeDomainInput(e.target.value)}
+                    placeholder="e.g., bank.example.com"
+                    className="flex-1 rounded-xl border border-white/10 bg-surface-900 px-3 py-1.5 font-mono text-xs text-white placeholder-slate-500 focus:border-orange-400 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-xl border border-white/10 bg-surface-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-surface-700"
+                  >
+                    Exclude
+                  </button>
+                </div>
+              </form>
+
+              <div className="flex flex-wrap gap-1.5">
+                {activityData.excludedDomains.length === 0 ? (
+                  <span className="text-[11px] text-slate-500">
+                    No domains excluded yet.
+                  </span>
+                ) : (
+                  activityData.excludedDomains.map((dom) => (
+                    <span
+                      key={dom}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/30 bg-rose-500/10 px-2.5 py-0.5 font-mono text-[11px] text-rose-200"
+                    >
+                      {dom}
+                      <button
+                        type="button"
+                        onClick={() => void deleteDomainRule(dom)}
+                        aria-label={`Remove ${dom} from excluded domains`}
+                        className="text-rose-300 hover:text-white"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))
+                )}
+              </div>
+
+              <div className="flex items-center justify-between border-t border-white/5 pt-2.5">
+                <span className="text-[11px] text-slate-400">
+                  Delete recorded browser domain intervals locally:
+                </span>
+                {!confirmClearHistory ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearHistory(true)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-200 hover:bg-rose-500/20"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Clear Browser History
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearHistory(false)}
+                      className="text-xs text-slate-400 hover:text-white"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void clearBrowserHistory();
+                        setConfirmClearHistory(false);
+                      }}
+                      className="rounded-lg bg-rose-500 px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-400"
+                    >
+                      Confirm Delete
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </Card>
+
       {/* Privacy & Local Data Explanation */}
       <Card className="border-emerald-500/20">
         <CardHeader
@@ -223,8 +417,9 @@ export const SettingsPage: React.FC = () => {
             </div>
             <p className="mt-1">
               COMPANION never records keystrokes, screenshots, clipboard contents,
-              passwords, private messages, browser page contents, or full browser URLs.
-              Even window titles are omitted in Phase 1.
+              passwords, private messages, browser page contents, search queries,
+              page titles, or full URLs. Incognito browser windows are strictly
+              ignored.
             </p>
           </div>
           <div className="rounded-xl border border-white/10 bg-surface-950/70 p-3.5 text-xs leading-relaxed text-slate-300">
@@ -233,10 +428,10 @@ export const SettingsPage: React.FC = () => {
               Local SQLite Storage
             </div>
             <p className="mt-1">
-              Detected executable names, session start/end timestamps, idle intervals,
-              and preferences are saved exclusively in your local{' '}
-              <code className="font-mono text-orange-200">companion.db</code> SQLite
-              file. Zero data is uploaded to any server.
+              Detected executable names, normalized domains, session start/end
+              timestamps, idle intervals, and user rules are saved exclusively in
+              your local <code className="font-mono text-orange-200">companion.db</code>{' '}
+              SQLite file. Zero data leaves your machine.
             </p>
           </div>
         </div>
@@ -290,17 +485,17 @@ export const SettingsPage: React.FC = () => {
         <Card>
           <CardHeader
             title="About COMPANION"
-            subtitle="Phase 1 Local Activity Intelligence & SQLite Persistence"
+            subtitle="Phase 2 Browser Intelligence, Classification & Local SQLite Persistence"
             rightSlot={<Info className="h-4 w-4 text-orange-400" />}
           />
           <dl className="space-y-2 text-xs text-slate-300">
             <div className="flex justify-between border-b border-white/5 pb-1.5">
               <dt className="text-slate-400">Version</dt>
-              <dd className="font-mono text-white">0.2.0 (Phase 1)</dd>
+              <dd className="font-mono text-white">0.3.0 (Phase 2)</dd>
             </div>
             <div className="flex justify-between border-b border-white/5 pb-1.5">
               <dt className="text-slate-400">Architecture</dt>
-              <dd>Rust Sidecar + Electron + SQLite + React</dd>
+              <dd>Rust Sidecars + Chrome MV3 + Electron + SQLite + React</dd>
             </div>
             <div className="flex justify-between border-b border-white/5 pb-1.5">
               <dt className="text-slate-400">Cloud / External Uploads</dt>
@@ -309,7 +504,7 @@ export const SettingsPage: React.FC = () => {
             <div className="flex justify-between">
               <dt className="text-slate-400">Security Profile</dt>
               <dd className="font-mono text-slate-200">
-                contextIsolation + sandbox + CSP
+                contextIsolation + sandbox + CSP + Named Pipe Token
               </dd>
             </div>
           </dl>

@@ -1,7 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { Clock, Coffee, Lock, Monitor, Radio } from 'lucide-react';
-import { formatDurationSeconds } from '@shared/categories';
-import type { SessionType } from '@shared/types';
+import { Clock, Coffee, Globe, Lock, Monitor, Radio } from 'lucide-react';
+import {
+  ACTIVITY_CATEGORIES,
+  formatDurationSeconds,
+} from '@shared/categories';
+import type {
+  ActivityCategory,
+  ActivityDatePreset,
+  SessionType,
+} from '@shared/types';
 import { useCompanionState } from '@renderer/app/CompanionStateContext';
 import { Card, CardHeader } from '@renderer/components/Card';
 import { ProgressBar } from '@renderer/components/ProgressBar';
@@ -33,23 +40,31 @@ const SESSION_BADGE_STYLES: Record<SessionType, string> = {
 };
 
 export const ActivityPage: React.FC = () => {
-  const { activityData, isLoadingActivity } = useCompanionState();
-  const [filter, setFilter] = useState<'all' | SessionType>('all');
+  const {
+    activityData,
+    isLoadingActivity,
+    activityFilters,
+    setActivityFilters,
+  } = useCompanionState();
+  const [typeFilter, setTypeFilter] = useState<'all' | SessionType>('all');
 
   const {
     currentApplication,
+    activeBrowserDomain,
     monitoringStatus,
     todaySummary,
     applications,
+    websites,
     recentSessions,
+    browserSessionsByParent,
   } = activityData;
 
   const filteredSessions = useMemo(() => {
-    if (filter === 'all') {
+    if (typeFilter === 'all') {
       return recentSessions;
     }
-    return recentSessions.filter((session) => session.sessionType === filter);
-  }, [recentSessions, filter]);
+    return recentSessions.filter((session) => session.sessionType === typeFilter);
+  }, [recentSessions, typeFilter]);
 
   const totalActive = Math.max(1, todaySummary.activeSeconds);
 
@@ -59,8 +74,8 @@ export const ActivityPage: React.FC = () => {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <Card className="border-orange-500/20 lg:col-span-5">
           <CardHeader
-            title="Current Application"
-            subtitle="Live foreground process detected by monitor"
+            title="Current Application & Website"
+            subtitle="Live foreground process and active browser domain"
             rightSlot={<MonitoringStatusPill status={monitoringStatus} />}
           />
           {currentApplication && monitoringStatus === 'active' ? (
@@ -69,10 +84,16 @@ export const ActivityPage: React.FC = () => {
                 <Monitor className="h-5 w-5" aria-hidden="true" />
               </div>
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="truncate text-base font-semibold text-white">
                     {currentApplication.displayName}
                   </span>
+                  {activeBrowserDomain && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] text-amber-200">
+                      <Globe className="h-3 w-3" aria-hidden="true" />
+                      {activeBrowserDomain.domain}
+                    </span>
+                  )}
                   <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-300">
                     <Radio className="h-3 w-3 animate-pulse" aria-hidden="true" />
                     Live
@@ -111,7 +132,8 @@ export const ActivityPage: React.FC = () => {
                 : formatDurationSeconds(todaySummary.activeSeconds)}
             </div>
             <div className="mt-1 text-[11px] text-slate-400">
-              Excludes idle, locked, and paused time
+              Includes {formatDurationSeconds(todaySummary.browserActiveSeconds)}{' '}
+              in browsers
             </div>
           </Card>
 
@@ -147,11 +169,167 @@ export const ActivityPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Filters */}
+      <Card className="p-4">
+        <div className="flex flex-wrap items-end gap-3">
+          <div>
+            <label
+              htmlFor="filter-date-preset"
+              className="mb-1 block text-[11px] font-medium text-slate-400"
+            >
+              Date Range
+            </label>
+            <select
+              id="filter-date-preset"
+              value={activityFilters.datePreset}
+              onChange={(e) =>
+                setActivityFilters({
+                  ...activityFilters,
+                  datePreset: e.target.value as ActivityDatePreset,
+                })
+              }
+              className="rounded-xl border border-white/10 bg-surface-900 px-3 py-1.5 text-xs text-slate-100 focus:border-orange-400 focus:outline-none"
+            >
+              <option value="today">Today</option>
+              <option value="yesterday">Yesterday</option>
+              <option value="last7days">Last 7 days</option>
+              <option value="custom">Custom range</option>
+            </select>
+          </div>
+
+          {activityFilters.datePreset === 'custom' && (
+            <>
+              <div>
+                <label
+                  htmlFor="filter-start-date"
+                  className="mb-1 block text-[11px] font-medium text-slate-400"
+                >
+                  From
+                </label>
+                <input
+                  id="filter-start-date"
+                  type="date"
+                  value={activityFilters.startDate ?? ''}
+                  onChange={(e) =>
+                    setActivityFilters({
+                      ...activityFilters,
+                      startDate: e.target.value,
+                    })
+                  }
+                  className="rounded-xl border border-white/10 bg-surface-900 px-2.5 py-1.5 text-xs text-slate-100 focus:border-orange-400 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="filter-end-date"
+                  className="mb-1 block text-[11px] font-medium text-slate-400"
+                >
+                  To
+                </label>
+                <input
+                  id="filter-end-date"
+                  type="date"
+                  value={activityFilters.endDate ?? ''}
+                  onChange={(e) =>
+                    setActivityFilters({
+                      ...activityFilters,
+                      endDate: e.target.value,
+                    })
+                  }
+                  className="rounded-xl border border-white/10 bg-surface-900 px-2.5 py-1.5 text-xs text-slate-100 focus:border-orange-400 focus:outline-none"
+                />
+              </div>
+            </>
+          )}
+
+          <div>
+            <label
+              htmlFor="filter-category"
+              className="mb-1 block text-[11px] font-medium text-slate-400"
+            >
+              Category
+            </label>
+            <select
+              id="filter-category"
+              value={activityFilters.category ?? 'all'}
+              onChange={(e) =>
+                setActivityFilters({
+                  ...activityFilters,
+                  category: e.target.value as ActivityCategory | 'all',
+                })
+              }
+              className="rounded-xl border border-white/10 bg-surface-900 px-3 py-1.5 text-xs text-slate-100 focus:border-orange-400 focus:outline-none"
+            >
+              <option value="all">All categories</option>
+              {ACTIVITY_CATEGORIES.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="filter-application"
+              className="mb-1 block text-[11px] font-medium text-slate-400"
+            >
+              Application
+            </label>
+            <select
+              id="filter-application"
+              value={activityFilters.applicationId ?? 'all'}
+              onChange={(e) =>
+                setActivityFilters({
+                  ...activityFilters,
+                  applicationId: e.target.value,
+                })
+              }
+              className="rounded-xl border border-white/10 bg-surface-900 px-3 py-1.5 text-xs text-slate-100 focus:border-orange-400 focus:outline-none"
+            >
+              <option value="all">All applications</option>
+              {applications.map((app) => (
+                <option key={app.id} value={app.id}>
+                  {app.displayName}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="filter-domain"
+              className="mb-1 block text-[11px] font-medium text-slate-400"
+            >
+              Domain
+            </label>
+            <select
+              id="filter-domain"
+              value={activityFilters.domain ?? 'all'}
+              onChange={(e) =>
+                setActivityFilters({
+                  ...activityFilters,
+                  domain: e.target.value,
+                })
+              }
+              className="rounded-xl border border-white/10 bg-surface-900 px-3 py-1.5 font-mono text-xs text-slate-100 focus:border-orange-400 focus:outline-none"
+            >
+              <option value="all">All domains</option>
+              {websites.map((site) => (
+                <option key={site.domain} value={site.domain}>
+                  {site.domain}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </Card>
+
       {/* Application Usage Breakdown */}
       <Card>
         <CardHeader
           title="Application Usage Breakdown"
-          subtitle="Measured active time per detected application today"
+          subtitle="Measured active time per detected application"
         />
         {applications.length === 0 ? (
           <EmptyStatePanel
@@ -192,20 +370,20 @@ export const ActivityPage: React.FC = () => {
         )}
       </Card>
 
-      {/* Recent Activity Timeline / Session List */}
+      {/* Unified Activity Timeline with nested browser domains */}
       <Card>
         <CardHeader
-          title="Recent Activity Timeline"
-          subtitle="Chronological intervals persisted in local SQLite"
+          title="Unified Activity Timeline"
+          subtitle="Browser domain segments are nested inside their parent Chrome session without double counting"
           rightSlot={
             <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter sessions">
               {(['all', 'active', 'idle', 'locked'] as const).map((option) => (
                 <button
                   key={option}
                   type="button"
-                  onClick={() => setFilter(option)}
+                  onClick={() => setTypeFilter(option)}
                   className={`rounded-lg px-2.5 py-1 text-xs capitalize transition ${
-                    filter === option
+                    typeFilter === option
                       ? 'bg-orange-500/20 font-semibold text-orange-200 ring-1 ring-orange-500/40'
                       : 'bg-surface-900 text-slate-400 hover:bg-surface-800 hover:text-slate-200'
                   }`}
@@ -220,7 +398,7 @@ export const ActivityPage: React.FC = () => {
         {filteredSessions.length === 0 ? (
           <EmptyStatePanel
             title="No matching activity sessions"
-            description="No sessions match the selected filter yet."
+            description="No sessions match the selected filters."
           />
         ) : (
           <div className="overflow-x-auto">
@@ -229,39 +407,72 @@ export const ActivityPage: React.FC = () => {
                 <tr className="border-b border-white/10 text-xs uppercase tracking-wider text-slate-400">
                   <th className="py-2.5 pr-4 font-medium">Start</th>
                   <th className="py-2.5 pr-4 font-medium">End</th>
-                  <th className="py-2.5 pr-4 font-medium">Application / State</th>
+                  <th className="py-2.5 pr-4 font-medium">Application / Domain</th>
                   <th className="py-2.5 pr-4 font-medium">Type</th>
                   <th className="py-2.5 pr-4 font-medium">Duration</th>
                   <th className="py-2.5 font-medium">End Reason</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/5">
-                {filteredSessions.map((session) => (
-                  <tr key={session.id} className="hover:bg-surface-800/40">
-                    <td className="whitespace-nowrap py-2.5 pr-4 font-mono text-xs text-slate-300">
-                      {formatClock(session.startedAt)}
-                    </td>
-                    <td className="whitespace-nowrap py-2.5 pr-4 font-mono text-xs text-slate-300">
-                      {formatClock(session.endedAt)}
-                    </td>
-                    <td className="py-2.5 pr-4 font-medium text-slate-100">
-                      {session.applicationName}
-                    </td>
-                    <td className="py-2.5 pr-4">
-                      <span
-                        className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-medium capitalize ${SESSION_BADGE_STYLES[session.sessionType]}`}
-                      >
-                        {session.sessionType}
-                      </span>
-                    </td>
-                    <td className="whitespace-nowrap py-2.5 pr-4 font-mono text-xs text-orange-200">
-                      {formatDurationSeconds(session.durationSeconds)}
-                    </td>
-                    <td className="py-2.5 font-mono text-[11px] text-slate-400">
-                      {session.endReason ?? 'ongoing'}
-                    </td>
-                  </tr>
-                ))}
+                {filteredSessions.map((session) => {
+                  const childDomains = browserSessionsByParent[session.id] ?? [];
+                  return (
+                    <React.Fragment key={session.id}>
+                      <tr className="hover:bg-surface-800/40">
+                        <td className="whitespace-nowrap py-2.5 pr-4 font-mono text-xs text-slate-300">
+                          {formatClock(session.startedAt)}
+                        </td>
+                        <td className="whitespace-nowrap py-2.5 pr-4 font-mono text-xs text-slate-300">
+                          {formatClock(session.endedAt)}
+                        </td>
+                        <td className="py-2.5 pr-4 font-medium text-slate-100">
+                          {session.applicationName}
+                        </td>
+                        <td className="py-2.5 pr-4">
+                          <span
+                            className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-medium capitalize ${SESSION_BADGE_STYLES[session.sessionType]}`}
+                          >
+                            {session.sessionType}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap py-2.5 pr-4 font-mono text-xs text-orange-200">
+                          {formatDurationSeconds(session.durationSeconds)}
+                        </td>
+                        <td className="py-2.5 font-mono text-[11px] text-slate-400">
+                          {session.endReason ?? 'ongoing'}
+                        </td>
+                      </tr>
+                      {childDomains.map((child) => (
+                        <tr
+                          key={child.id}
+                          className="bg-surface-950/45 text-xs hover:bg-surface-800/25"
+                        >
+                          <td className="whitespace-nowrap py-1.5 pr-4 pl-4 font-mono text-[11px] text-slate-400">
+                            {formatClock(child.startedAt)}
+                          </td>
+                          <td className="whitespace-nowrap py-1.5 pr-4 font-mono text-[11px] text-slate-400">
+                            {formatClock(child.endedAt)}
+                          </td>
+                          <td className="py-1.5 pr-4 pl-4 font-mono text-amber-200">
+                            <span className="inline-flex items-center gap-1.5">
+                              <Globe className="h-3 w-3 text-amber-400" aria-hidden="true" />
+                              Chrome / {child.domain}
+                            </span>
+                          </td>
+                          <td className="py-1.5 pr-4 text-[11px] text-slate-400">
+                            domain segment
+                          </td>
+                          <td className="whitespace-nowrap py-1.5 pr-4 font-mono text-[11px] text-amber-200/90">
+                            {formatDurationSeconds(child.durationSeconds)}
+                          </td>
+                          <td className="py-1.5 font-mono text-[11px] text-slate-500">
+                            {child.endReason ?? 'ongoing'}
+                          </td>
+                        </tr>
+                      ))}
+                    </React.Fragment>
+                  );
+                })}
               </tbody>
             </table>
           </div>

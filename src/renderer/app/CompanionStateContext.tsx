@@ -7,30 +7,32 @@ import React, {
   useState,
 } from 'react';
 import type {
-  ActivityDashboardData,
   ActivityCategory,
+  ActivityDashboardData,
+  ActivityFilterOptions,
   CompanionAppStateSnapshot,
   DemoSettings,
-  GoalItem,
   NavSection,
   NotificationInvitationState,
+  PersistedGoalItem,
   PetMood,
 } from '@shared/types';
-import type { MonitorSettingsUpdate } from '@shared/ipc';
+import type {
+  ClassificationUpdateInput,
+  DomainRuleInput,
+  GoalCreateInput,
+  GoalMappingsUpdateInput,
+  GoalUpdateInput,
+  MonitorSettingsUpdate,
+} from '@shared/ipc';
 import {
-  INITIAL_DEMO_GOALS,
   INITIAL_DEMO_SETTINGS,
   INITIAL_NOTIFICATION_INVITATION,
 } from '@renderer/mock-data/demo-data';
 
-export interface NewGoalInput {
-  title: string;
-  targetMinutes: number;
-  category: ActivityCategory;
-  notes?: string;
-}
-
-function createEmptyActivityData(status: ActivityDashboardData['monitoringStatus'] = 'unavailable'): ActivityDashboardData {
+function createEmptyActivityData(
+  status: ActivityDashboardData['monitoringStatus'] = 'unavailable'
+): ActivityDashboardData {
   const nowIso = new Date().toISOString();
   return {
     monitoringStatus: status,
@@ -39,19 +41,39 @@ function createEmptyActivityData(status: ActivityDashboardData['monitoringStatus
         ? 'Native desktop monitor bridge is unavailable outside Electron.'
         : null,
     databaseError: null,
+    browserTrackingEnabled: status !== 'unavailable',
+    browserConnectionStatus: status === 'unavailable' ? 'unavailable' : 'disconnected',
+    nativeHostManifestRegistered: false,
     currentApplication: null,
+    activeBrowserDomain: null,
     todaySummary: {
       activeSeconds: 0,
+      browserActiveSeconds: 0,
       idleSeconds: 0,
       lockedSeconds: 0,
       unknownSeconds: 0,
       sessionsCount: 0,
     },
+    categoryTotalsSeconds: {
+      productive: 0,
+      learning: 0,
+      communication: 0,
+      entertainment: 0,
+      neutral: 0,
+      unknown: 0,
+    },
     applications: [],
+    websites: [],
     recentSessions: [],
+    browserSessionsByParent: {},
+    domainRules: [],
+    classifications: [],
+    goals: [],
+    excludedDomains: [],
     settings: {
       id: 1,
       trackingEnabled: status !== 'unavailable',
+      browserTrackingEnabled: status !== 'unavailable',
       idleThresholdSeconds: 60,
       pollingIntervalMs: 1000,
       petVisible: true,
@@ -67,11 +89,12 @@ function createEmptyActivityData(status: ActivityDashboardData['monitoringStatus
 export interface CompanionContextValue {
   activeSection: NavSection;
   setActiveSection: (section: NavSection) => void;
-  goals: GoalItem[];
-  addGoal: (input: NewGoalInput) => void;
-  updateGoal: (goalId: string, updates: Partial<Omit<GoalItem, 'id'>>) => void;
-  deleteGoal: (goalId: string) => void;
-  toggleGoalCompleted: (goalId: string) => void;
+  goals: PersistedGoalItem[];
+  addGoal: (input: GoalCreateInput) => Promise<void>;
+  updateGoal: (input: GoalUpdateInput) => Promise<void>;
+  deleteGoal: (goalId: string) => Promise<void>;
+  toggleGoalCompleted: (goalId: string) => Promise<void>;
+  setGoalMappings: (input: GoalMappingsUpdateInput) => Promise<void>;
   settings: DemoSettings;
   updateSettings: (updates: Partial<DemoSettings>) => void;
   setPetVisible: (visible: boolean) => void;
@@ -81,14 +104,28 @@ export interface CompanionContextValue {
   acceptInvitation: () => void;
   dismissInvitation: () => void;
   triggerDemoInvitation: () => void;
-  // Phase 1 real SQLite + Rust monitoring state
+  // Phase 1 & 2 real SQLite + monitoring state
   activityData: ActivityDashboardData;
+  activityFilters: ActivityFilterOptions;
+  setActivityFilters: (filters: ActivityFilterOptions) => void;
   isLoadingActivity: boolean;
   refreshActivityData: () => Promise<void>;
   pauseTracking: () => Promise<void>;
   resumeTracking: () => Promise<void>;
   setTrackingEnabled: (enabled: boolean) => Promise<void>;
   updateMonitorSettings: (update: MonitorSettingsUpdate) => Promise<void>;
+  setBrowserTrackingEnabled: (enabled: boolean) => Promise<void>;
+  clearBrowserHistory: () => Promise<void>;
+  setClassification: (input: ClassificationUpdateInput) => Promise<void>;
+  resetClassification: (
+    targetType: 'domain' | 'application',
+    targetIdentifier: string
+  ) => Promise<void>;
+  upsertDomainRule: (rule: DomainRuleInput) => Promise<void>;
+  deleteDomainRule: (domainPattern: string) => Promise<void>;
+  registerNativeHost: (
+    extensionId: string
+  ) => Promise<{ ok: boolean; manifestPath: string; message: string }>;
 }
 
 const CompanionStateContext = createContext<CompanionContextValue | null>(null);
@@ -103,9 +140,6 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
   initialSection = 'overview',
 }) => {
   const [activeSection, setActiveSectionState] = useState<NavSection>(initialSection);
-  const [goals, setGoals] = useState<GoalItem[]>(() =>
-    INITIAL_DEMO_GOALS.map((goal) => ({ ...goal }))
-  );
   const [settings, setSettings] = useState<DemoSettings>(() => ({
     ...INITIAL_DEMO_SETTINGS,
   }));
@@ -113,6 +147,9 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
   const [invitation, setInvitation] = useState<NotificationInvitationState>(() => ({
     ...INITIAL_NOTIFICATION_INVITATION,
   }));
+  const [activityFilters, setActivityFiltersState] = useState<ActivityFilterOptions>({
+    datePreset: 'today',
+  });
 
   const [activityData, setActivityData] = useState<ActivityDashboardData>(() =>
     createEmptyActivityData(
@@ -138,6 +175,8 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       ...prev,
       monitoringStatus: snapshot.monitoringStatus,
       monitoringError: snapshot.monitoringError,
+      browserTrackingEnabled: snapshot.browserTrackingEnabled,
+      browserConnectionStatus: snapshot.browserConnectionStatus,
       petMood: snapshot.petMood,
     }));
   }, []);
@@ -149,7 +188,7 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       return;
     }
     try {
-      const data = await api.getActivityData();
+      const data = await api.getActivityData(activityFilters);
       setActivityData(data);
       setPetMoodState(data.petMood);
     } catch (error) {
@@ -162,7 +201,7 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
     } finally {
       setIsLoadingActivity(false);
     }
-  }, []);
+  }, [activityFilters]);
 
   useEffect(() => {
     const api = window.companionApi;
@@ -179,7 +218,7 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
     });
 
     void api
-      .getActivityData()
+      .getActivityData(activityFilters)
       .then((data) => {
         if (!cancelled) {
           setActivityData(data);
@@ -216,12 +255,15 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
     });
 
     const unsubActivity = api.onActivityDataUpdated((data) => {
-      setActivityData(data);
-      setPetMoodState(data.petMood);
-      setIsLoadingActivity(false);
+      if (activityFilters.datePreset === 'today' && !activityFilters.category && !activityFilters.domain && !activityFilters.applicationId) {
+        setActivityData(data);
+        setPetMoodState(data.petMood);
+        setIsLoadingActivity(false);
+      } else {
+        void refreshActivityData();
+      }
     });
 
-    // Periodic refresh keeps live elapsed duration of the active interval up to date.
     const interval = setInterval(() => {
       void refreshActivityData();
     }, 5000);
@@ -234,81 +276,113 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       unsubInvite();
       unsubActivity();
     };
-  }, [applyElectronSnapshot, refreshActivityData]);
+  }, [activityFilters, applyElectronSnapshot, refreshActivityData]);
 
   const setActiveSection = useCallback((section: NavSection) => {
     setActiveSectionState(section);
   }, []);
 
-  const addGoal = useCallback((input: NewGoalInput) => {
+  const setActivityFilters = useCallback((filters: ActivityFilterOptions) => {
+    setActivityFiltersState(filters);
+  }, []);
+
+  const addGoal = useCallback(async (input: GoalCreateInput) => {
     const trimmedTitle = input.title.trim();
     if (!trimmedTitle) {
       return;
     }
-    const safeTarget = Math.max(5, Math.min(720, Math.round(input.targetMinutes)));
-    const newGoal: GoalItem = {
+    const api = window.companionApi;
+    if (api) {
+      const next = await api.createGoal({ ...input, title: trimmedTitle });
+      setActivityData(next);
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const localGoal: PersistedGoalItem = {
       id: `goal-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       title: trimmedTitle,
-      targetMinutes: safeTarget,
-      completedMinutes: 0,
+      targetMinutes: Math.max(5, Math.min(720, Math.round(input.targetMinutes))),
       completed: false,
       category: input.category,
       notes: input.notes?.trim() || undefined,
+      mappedApplications: input.mappedApplications ?? [],
+      mappedDomains: input.mappedDomains ?? [],
+      trackedSecondsToday: 0,
+      createdAt: now,
+      updatedAt: now,
     };
-    setGoals((prev) => [newGoal, ...prev]);
+    setActivityData((prev) => ({
+      ...prev,
+      goals: [localGoal, ...prev.goals],
+    }));
   }, []);
 
-  const updateGoal = useCallback(
-    (goalId: string, updates: Partial<Omit<GoalItem, 'id'>>) => {
-      setGoals((prev) =>
-        prev.map((goal) => {
-          if (goal.id !== goalId) {
-            return goal;
-          }
-          const nextTarget =
-            updates.targetMinutes !== undefined
-              ? Math.max(5, Math.min(720, Math.round(updates.targetMinutes)))
-              : goal.targetMinutes;
-          const nextCompletedMinutes =
-            updates.completedMinutes !== undefined
-              ? Math.max(0, Math.min(720, Math.round(updates.completedMinutes)))
-              : goal.completedMinutes;
-          return {
-            ...goal,
-            ...updates,
-            title:
-              updates.title !== undefined
-                ? updates.title.trim() || goal.title
-                : goal.title,
-            targetMinutes: nextTarget,
-            completedMinutes: nextCompletedMinutes,
-          };
-        })
-      );
+  const updateGoal = useCallback(async (input: GoalUpdateInput) => {
+    const api = window.companionApi;
+    if (api) {
+      const next = await api.updateGoal(input);
+      setActivityData(next);
+      return;
+    }
+    setActivityData((prev) => ({
+      ...prev,
+      goals: prev.goals.map((goal) =>
+        goal.id === input.id
+          ? {
+              ...goal,
+              ...input,
+              title: input.title !== undefined ? input.title.trim() || goal.title : goal.title,
+              updatedAt: new Date().toISOString(),
+            }
+          : goal
+      ),
+    }));
+  }, []);
+
+  const deleteGoal = useCallback(async (goalId: string) => {
+    const api = window.companionApi;
+    if (api) {
+      const next = await api.deleteGoal(goalId);
+      setActivityData(next);
+      return;
+    }
+    setActivityData((prev) => ({
+      ...prev,
+      goals: prev.goals.filter((g) => g.id !== goalId),
+    }));
+  }, []);
+
+  const toggleGoalCompleted = useCallback(
+    async (goalId: string) => {
+      const goal = activityData.goals.find((g) => g.id === goalId);
+      if (!goal) {
+        return;
+      }
+      await updateGoal({ id: goalId, completed: !goal.completed });
     },
-    []
+    [activityData.goals, updateGoal]
   );
 
-  const deleteGoal = useCallback((goalId: string) => {
-    setGoals((prev) => prev.filter((goal) => goal.id !== goalId));
-  }, []);
-
-  const toggleGoalCompleted = useCallback((goalId: string) => {
-    setGoals((prev) =>
-      prev.map((goal) => {
-        if (goal.id !== goalId) {
-          return goal;
-        }
-        const nextCompleted = !goal.completed;
-        return {
-          ...goal,
-          completed: nextCompleted,
-          completedMinutes: nextCompleted
-            ? Math.max(goal.completedMinutes, goal.targetMinutes)
-            : goal.completedMinutes,
-        };
-      })
-    );
+  const setGoalMappings = useCallback(async (input: GoalMappingsUpdateInput) => {
+    const api = window.companionApi;
+    if (api) {
+      const next = await api.setGoalMappings(input);
+      setActivityData(next);
+      return;
+    }
+    setActivityData((prev) => ({
+      ...prev,
+      goals: prev.goals.map((g) =>
+        g.id === input.goalId
+          ? {
+              ...g,
+              mappedApplications: [...input.mappedApplications],
+              mappedDomains: [...input.mappedDomains],
+            }
+          : g
+      ),
+    }));
   }, []);
 
   const updateSettings = useCallback((updates: Partial<DemoSettings>) => {
@@ -418,15 +492,135 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
     []
   );
 
+  const setBrowserTrackingEnabled = useCallback(async (enabled: boolean) => {
+    const api = window.companionApi;
+    if (!api) {
+      setActivityData((prev) => ({
+        ...prev,
+        browserTrackingEnabled: enabled,
+        settings: { ...prev.settings, browserTrackingEnabled: enabled },
+      }));
+      return;
+    }
+    const next = await api.setBrowserTrackingEnabled(enabled);
+    setActivityData(next);
+  }, []);
+
+  const clearBrowserHistory = useCallback(async () => {
+    const api = window.companionApi;
+    if (!api) {
+      setActivityData((prev) => ({
+        ...prev,
+        websites: [],
+        browserSessionsByParent: {},
+        todaySummary: { ...prev.todaySummary, browserActiveSeconds: 0 },
+      }));
+      return;
+    }
+    const next = await api.clearBrowserHistory();
+    setActivityData(next);
+  }, []);
+
+  const setClassification = useCallback(async (input: ClassificationUpdateInput) => {
+    const api = window.companionApi;
+    if (!api) {
+      setActivityData((prev) => ({
+        ...prev,
+        websites:
+          input.targetType === 'domain'
+            ? prev.websites.map((w) =>
+                w.domain === input.targetIdentifier
+                  ? { ...w, category: input.category, classificationSource: 'user_override' }
+                  : w
+              )
+            : prev.websites,
+        applications:
+          input.targetType === 'application'
+            ? prev.applications.map((a) =>
+                a.id === input.targetIdentifier
+                  ? { ...a, category: input.category, classificationSource: 'user_override' }
+                  : a
+              )
+            : prev.applications,
+      }));
+      return;
+    }
+    const next = await api.setClassification(input);
+    setActivityData(next);
+  }, []);
+
+  const resetClassification = useCallback(
+    async (targetType: 'domain' | 'application', targetIdentifier: string) => {
+      const api = window.companionApi;
+      if (!api) {
+        return;
+      }
+      const next = await api.resetClassification(targetType, targetIdentifier);
+      setActivityData(next);
+    },
+    []
+  );
+
+  const upsertDomainRule = useCallback(async (rule: DomainRuleInput) => {
+    const api = window.companionApi;
+    if (!api) {
+      const now = new Date().toISOString();
+      setActivityData((prev) => ({
+        ...prev,
+        domainRules: [
+          ...prev.domainRules.filter((r) => r.domainPattern !== rule.domainPattern),
+          {
+            id: `rule-${Date.now()}`,
+            domainPattern: rule.domainPattern,
+            displayName: rule.displayName ?? rule.domainPattern,
+            category: rule.category,
+            isEnabled: rule.isEnabled,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      }));
+      return;
+    }
+    const next = await api.upsertDomainRule(rule);
+    setActivityData(next);
+  }, []);
+
+  const deleteDomainRule = useCallback(async (domainPattern: string) => {
+    const api = window.companionApi;
+    if (!api) {
+      setActivityData((prev) => ({
+        ...prev,
+        domainRules: prev.domainRules.filter((r) => r.domainPattern !== domainPattern),
+      }));
+      return;
+    }
+    const next = await api.deleteDomainRule(domainPattern);
+    setActivityData(next);
+  }, []);
+
+  const registerNativeHost = useCallback(async (extensionId: string) => {
+    const api = window.companionApi;
+    if (!api) {
+      return {
+        ok: false,
+        manifestPath: '',
+        message: 'Native host registration requires running inside Electron on Windows.',
+      };
+    }
+    return api.registerNativeHost(extensionId);
+  }, []);
+
   const value = useMemo<CompanionContextValue>(
     () => ({
       activeSection,
       setActiveSection,
-      goals,
+      goals: activityData.goals,
       addGoal,
       updateGoal,
       deleteGoal,
       toggleGoalCompleted,
+      setGoalMappings,
       settings,
       updateSettings,
       setPetVisible,
@@ -437,21 +631,31 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       dismissInvitation,
       triggerDemoInvitation,
       activityData,
+      activityFilters,
+      setActivityFilters,
       isLoadingActivity,
       refreshActivityData,
       pauseTracking,
       resumeTracking,
       setTrackingEnabled,
       updateMonitorSettings,
+      setBrowserTrackingEnabled,
+      clearBrowserHistory,
+      setClassification,
+      resetClassification,
+      upsertDomainRule,
+      deleteDomainRule,
+      registerNativeHost,
     }),
     [
       activeSection,
       setActiveSection,
-      goals,
+      activityData,
       addGoal,
       updateGoal,
       deleteGoal,
       toggleGoalCompleted,
+      setGoalMappings,
       settings,
       updateSettings,
       setPetVisible,
@@ -461,13 +665,21 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       acceptInvitation,
       dismissInvitation,
       triggerDemoInvitation,
-      activityData,
+      activityFilters,
+      setActivityFilters,
       isLoadingActivity,
       refreshActivityData,
       pauseTracking,
       resumeTracking,
       setTrackingEnabled,
       updateMonitorSettings,
+      setBrowserTrackingEnabled,
+      clearBrowserHistory,
+      setClassification,
+      resetClassification,
+      upsertDomainRule,
+      deleteDomainRule,
+      registerNativeHost,
     ]
   );
 
@@ -485,3 +697,5 @@ export function useCompanionState(): CompanionContextValue {
   }
   return ctx;
 }
+
+void (null as unknown as ActivityCategory);

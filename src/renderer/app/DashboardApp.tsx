@@ -6,6 +6,7 @@ import {
 import { DashboardLayout } from '@renderer/layouts/DashboardLayout';
 import { OverviewPage } from '@renderer/features/overview/OverviewPage';
 import { ActivityPage } from '@renderer/features/activity/ActivityPage';
+import { WebsitesPage } from '@renderer/features/websites/WebsitesPage';
 import { GoalsPage } from '@renderer/features/goals/GoalsPage';
 import { ApplicationsPage } from '@renderer/features/applications/ApplicationsPage';
 import { InsightsPage } from '@renderer/features/insights/InsightsPage';
@@ -20,6 +21,8 @@ const ActiveDashboardPage: React.FC = () => {
       return <OverviewPage />;
     case 'activity':
       return <ActivityPage />;
+    case 'websites':
+      return <WebsitesPage />;
     case 'goals':
       return <GoalsPage />;
     case 'applications':

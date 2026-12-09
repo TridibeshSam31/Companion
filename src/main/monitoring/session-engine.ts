@@ -35,6 +35,10 @@ function nextId(prefix: string): string {
 export class SessionEngine {
   private readonly db: CompanionSqliteDatabase;
   private readonly clock: SessionEngineClock;
+  private readonly onIntervalClosed?: (
+    endedAtIso: string,
+    endReason: SessionEndReason
+  ) => void;
   private openInterval: OpenIntervalState | null = null;
   private paused = false;
   private locked = false;
@@ -43,10 +47,12 @@ export class SessionEngine {
 
   constructor(
     db: CompanionSqliteDatabase,
-    clock: SessionEngineClock = DEFAULT_CLOCK
+    clock: SessionEngineClock = DEFAULT_CLOCK,
+    onIntervalClosed?: (endedAtIso: string, endReason: SessionEndReason) => void
   ) {
     this.db = db;
     this.clock = clock;
+    this.onIntervalClosed = onIntervalClosed;
   }
 
   public isPaused(): boolean {
@@ -110,6 +116,7 @@ export class SessionEngine {
       safeEndIso
     );
     this.openInterval = null;
+    this.onIntervalClosed?.(safeEndIso, endReason);
   }
 
   private startIntervalInternal(params: {

@@ -1,15 +1,30 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import initSqlJs, { type Database, type SqlJsStatic, type SqlValue } from 'sql.js';
+import { matchesDomainPattern } from '@shared/domain';
 import type {
+  ActiveBrowserDomainSummary,
+  ActivityCategory,
+  ActivityClassification,
+  ActivityFilterOptions,
+  BrowserSessionRecord,
+  CategoryBreakdownTotals,
   CurrentForegroundSummary,
+  DomainRule,
   PersistedActivitySession,
   PersistedApplicationSummary,
+  PersistedGoalItem,
   PersistedUserSettings,
   SessionEndReason,
   SessionType,
   TodayActivitySummary,
+  WebsiteSummary,
 } from '@shared/types';
+import {
+  formatDomainDisplayName,
+  resolveTargetClassification,
+} from '../monitoring/classification-engine';
+import { isBrowserApplicationId } from '../monitoring/browser-session-engine';
 import { DATABASE_MIGRATIONS } from './migrations';
 
 let sqlJsPromise: Promise<SqlJsStatic> | null = null;
@@ -25,7 +40,12 @@ function resolveSqlWasmPath(): string {
 async function getSqlJs(): Promise<SqlJsStatic> {
   if (!sqlJsPromise) {
     const wasmBinary = readFileSync(resolveSqlWasmPath());
-    sqlJsPromise = initSqlJs({ wasmBinary: wasmBinary.buffer.slice(wasmBinary.byteOffset, wasmBinary.byteOffset + wasmBinary.byteLength) as ArrayBuffer });
+    sqlJsPromise = initSqlJs({
+      wasmBinary: wasmBinary.buffer.slice(
+        wasmBinary.byteOffset,
+        wasmBinary.byteOffset + wasmBinary.byteLength
+      ) as ArrayBuffer,
+    });
   }
   return sqlJsPromise;
 }
@@ -59,6 +79,64 @@ export function formatAppDisplayName(executableName: string): string {
   return withoutExe.charAt(0).toUpperCase() + withoutExe.slice(1);
 }
 
+export function resolveDateFilterRange(
+  filters?: ActivityFilterOptions,
+  now: Date = new Date()
+): { startIso: string; endIso: string } {
+  const preset = filters?.datePreset ?? 'today';
+  const startOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+    0,
+    0,
+    0,
+    0
+  );
+
+  if (preset === 'yesterday') {
+    const yStart = new Date(startOfToday);
+    yStart.setDate(yStart.getDate() - 1);
+    return {
+      startIso: yStart.toISOString(),
+      endIso: startOfToday.toISOString(),
+    };
+  }
+
+  if (preset === 'last7days') {
+    const wStart = new Date(startOfToday);
+    wStart.setDate(wStart.getDate() - 6);
+    return {
+      startIso: wStart.toISOString(),
+      endIso: now.toISOString(),
+    };
+  }
+
+  if (preset === 'custom' && filters?.startDate) {
+    const parsedStart = new Date(filters.startDate);
+    const parsedEnd = filters.endDate ? new Date(filters.endDate) : now;
+    if (Number.isFinite(parsedStart.getTime()) && Number.isFinite(parsedEnd.getTime())) {
+      const endPlusDay = new Date(parsedEnd);
+      endPlusDay.setHours(23, 59, 59, 999);
+      return {
+        startIso: parsedStart.toISOString(),
+        endIso: endPlusDay.toISOString(),
+      };
+    }
+  }
+
+  return {
+    startIso: startOfToday.toISOString(),
+    endIso: now.toISOString(),
+  };
+}
+
+let dbSeq = 1;
+function nextDbId(prefix: string): string {
+  dbSeq += 1;
+  return `${prefix}-${Date.now()}-${dbSeq}`;
+}
+
 export class CompanionSqliteDatabase {
   private db: Database | null = null;
   private dbPath: string;
@@ -80,6 +158,7 @@ export class CompanionSqliteDatabase {
       this.db = new SQL.Database();
     }
 
+    this.getDb().run('PRAGMA foreign_keys = ON;');
     this.runMigrations();
     this.ensureDefaultSettings();
     this.persistToDisk();
@@ -140,9 +219,9 @@ export class CompanionSqliteDatabase {
       const now = new Date().toISOString();
       this.getDb().run(
         `INSERT INTO user_settings (
-          id, tracking_enabled, idle_threshold_seconds, polling_interval_ms,
-          pet_visible, pet_x, pet_y, created_at, updated_at
-        ) VALUES (1, 1, 60, 1000, 1, NULL, NULL, ?, ?)`,
+          id, tracking_enabled, browser_tracking_enabled, idle_threshold_seconds,
+          polling_interval_ms, pet_visible, pet_x, pet_y, created_at, updated_at
+        ) VALUES (1, 1, 1, 60, 1000, 1, NULL, NULL, ?, ?)`,
         [now, now]
       );
     }
@@ -367,13 +446,28 @@ export class CompanionSqliteDatabase {
 
   public recoverUnfinishedSessions(recoveredAtIso: string): number {
     const open = this.getOpenSessions();
-    if (open.length === 0) {
+    const openBrowser = this.queryAll<{
+      id: string;
+      started_at: string;
+      duration_seconds: number;
+    }>('SELECT id, started_at, duration_seconds FROM browser_sessions WHERE ended_at IS NULL');
+
+    if (open.length === 0 && openBrowser.length === 0) {
       return 0;
     }
 
     this.transaction(() => {
+      for (const b of openBrowser) {
+        const startMs = Date.parse(b.started_at);
+        const recoveredEndIso = b.started_at;
+        const safeDur = Math.max(
+          Number(b.duration_seconds) || 0,
+          Number.isFinite(startMs) ? 0 : 0
+        );
+        this.closeBrowserSession(b.id, recoveredEndIso, safeDur, 'recovery');
+      }
+
       for (const session of open) {
-        // Close crashed sessions at their last known updated_at (never spanning crash downtime).
         const startMs = Date.parse(session.startedAt);
         const lastKnownMs = Date.parse(session.updatedAt);
         const endIso =
@@ -396,13 +490,529 @@ export class CompanionSqliteDatabase {
       }
     });
 
-    return open.length;
+    return open.length + openBrowser.length;
   }
+
+  // --- Phase 2 Browser Sessions & Connections ---
+
+  public insertBrowserSession(session: BrowserSessionRecord): void {
+    const safeDuration = Math.max(0, Math.round(session.durationSeconds));
+    this.getDb().run(
+      `INSERT INTO browser_sessions (
+        id, browser_name, domain, parent_activity_session_id, started_at,
+        ended_at, duration_seconds, end_reason, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        session.id,
+        session.browserName,
+        session.domain,
+        session.parentActivitySessionId,
+        session.startedAt,
+        session.endedAt,
+        safeDuration,
+        session.endReason,
+        session.createdAt,
+      ]
+    );
+    if (!this.inTransaction) {
+      this.persistToDisk();
+    }
+  }
+
+  public closeBrowserSession(
+    browserSessionId: string,
+    endedAt: string,
+    durationSeconds: number,
+    endReason: SessionEndReason
+  ): void {
+    const safeDuration = Math.max(0, Math.round(durationSeconds));
+    this.getDb().run(
+      `UPDATE browser_sessions
+       SET ended_at = ?, duration_seconds = ?, end_reason = ?
+       WHERE id = ? AND ended_at IS NULL`,
+      [endedAt, safeDuration, endReason, browserSessionId]
+    );
+    if (!this.inTransaction) {
+      this.persistToDisk();
+    }
+  }
+
+  public getActiveBrowserDomain(): ActiveBrowserDomainSummary | null {
+    const row = this.queryOne<{
+      browser_name: string;
+      domain: string;
+      started_at: string;
+    }>(
+      `SELECT browser_name, domain, started_at
+       FROM browser_sessions
+       WHERE ended_at IS NULL
+       ORDER BY started_at DESC
+       LIMIT 1`
+    );
+    if (!row) {
+      return null;
+    }
+    return {
+      browserName: row.browser_name,
+      domain: row.domain,
+      startedAt: row.started_at,
+    };
+  }
+
+  public recordBrowserConnected(browserName: string, connectedAt: string): void {
+    this.getDb().run(
+      `UPDATE browser_connections
+       SET connection_status = 'disconnected', disconnected_at = ?
+       WHERE browser_name = ? AND disconnected_at IS NULL`,
+      [connectedAt, browserName]
+    );
+    this.getDb().run(
+      `INSERT INTO browser_connections (
+        id, browser_name, connection_status, connected_at, disconnected_at
+      ) VALUES (?, ?, 'connected', ?, NULL)`,
+      [nextDbId('bconn'), browserName, connectedAt]
+    );
+    if (!this.inTransaction) {
+      this.persistToDisk();
+    }
+  }
+
+  public recordBrowserDisconnected(browserName: string, disconnectedAt: string): void {
+    this.getDb().run(
+      `UPDATE browser_connections
+       SET connection_status = 'disconnected', disconnected_at = ?
+       WHERE browser_name = ? AND disconnected_at IS NULL`,
+      [disconnectedAt, browserName]
+    );
+    if (!this.inTransaction) {
+      this.persistToDisk();
+    }
+  }
+
+  public clearBrowserHistory(): void {
+    this.transaction(() => {
+      this.getDb().run('DELETE FROM browser_sessions');
+      this.getDb().run('DELETE FROM browser_connections');
+    });
+  }
+
+  // --- Phase 2 Domain Rules & Classifications ---
+
+  public getDomainRules(): DomainRule[] {
+    const rows = this.queryAll<{
+      id: string;
+      domain_pattern: string;
+      display_name: string;
+      category: ActivityCategory;
+      is_enabled: number;
+      created_at: string;
+      updated_at: string;
+    }>('SELECT * FROM domain_rules ORDER BY domain_pattern ASC');
+
+    return rows.map((row) => ({
+      id: row.id,
+      domainPattern: row.domain_pattern,
+      displayName: row.display_name,
+      category: row.category,
+      isEnabled: row.is_enabled === 1,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    }));
+  }
+
+  public isDomainExcluded(domain: string): boolean {
+    const rules = this.getDomainRules();
+    return rules.some(
+      (rule) => !rule.isEnabled && matchesDomainPattern(domain, rule.domainPattern)
+    );
+  }
+
+  public getExcludedDomains(): string[] {
+    return this.getDomainRules()
+      .filter((r) => !r.isEnabled)
+      .map((r) => r.domainPattern);
+  }
+
+  public upsertDomainRule(input: {
+    domainPattern: string;
+    displayName?: string;
+    category: ActivityCategory;
+    isEnabled: boolean;
+  }): DomainRule {
+    const pattern = input.domainPattern.trim().toLowerCase();
+    const displayName =
+      input.displayName?.trim() || formatDomainDisplayName(pattern);
+    const now = new Date().toISOString();
+
+    const existing = this.queryOne<{ id: string; created_at: string }>(
+      'SELECT id, created_at FROM domain_rules WHERE domain_pattern = ?',
+      [pattern]
+    );
+
+    let id: string;
+    let createdAt: string;
+    if (existing) {
+      id = existing.id;
+      createdAt = existing.created_at;
+      this.getDb().run(
+        `UPDATE domain_rules
+         SET display_name = ?, category = ?, is_enabled = ?, updated_at = ?
+         WHERE id = ?`,
+        [displayName, input.category, input.isEnabled ? 1 : 0, now, id]
+      );
+    } else {
+      id = nextDbId('drule');
+      createdAt = now;
+      this.getDb().run(
+        `INSERT INTO domain_rules (
+          id, domain_pattern, display_name, category, is_enabled, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [id, pattern, displayName, input.category, input.isEnabled ? 1 : 0, now, now]
+      );
+    }
+
+    if (!this.inTransaction) {
+      this.persistToDisk();
+    }
+
+    return {
+      id,
+      domainPattern: pattern,
+      displayName,
+      category: input.category,
+      isEnabled: input.isEnabled,
+      createdAt,
+      updatedAt: now,
+    };
+  }
+
+  public deleteDomainRule(domainPattern: string): void {
+    const pattern = domainPattern.trim().toLowerCase();
+    this.getDb().run('DELETE FROM domain_rules WHERE domain_pattern = ?', [pattern]);
+    if (!this.inTransaction) {
+      this.persistToDisk();
+    }
+  }
+
+  public getClassifications(): ActivityClassification[] {
+    const rows = this.queryAll<{
+      id: string;
+      target_type: 'domain' | 'application';
+      target_identifier: string;
+      category: ActivityCategory;
+      confidence: number;
+      classification_source: ActivityClassification['classificationSource'];
+      created_at: string;
+      updated_at: string;
+    }>('SELECT * FROM activity_classifications ORDER BY updated_at DESC');
+
+    return rows.map((row) => ({
+      id: row.id,
+      targetType: row.target_type,
+      targetIdentifier: row.target_identifier,
+      category: row.category,
+      confidence: row.confidence,
+      classificationSource: row.classification_source,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    }));
+  }
+
+  public setClassification(
+    targetType: 'domain' | 'application',
+    targetIdentifier: string,
+    category: ActivityCategory,
+    source: ActivityClassification['classificationSource'] = 'user_override'
+  ): void {
+    const cleanId = targetIdentifier.trim().toLowerCase();
+    const now = new Date().toISOString();
+    const existing = this.queryOne<{ id: string }>(
+      'SELECT id FROM activity_classifications WHERE target_type = ? AND target_identifier = ?',
+      [targetType, cleanId]
+    );
+
+    if (existing) {
+      this.getDb().run(
+        `UPDATE activity_classifications
+         SET category = ?, confidence = 1.0, classification_source = ?, updated_at = ?
+         WHERE id = ?`,
+        [category, source, now, existing.id]
+      );
+    } else {
+      this.getDb().run(
+        `INSERT INTO activity_classifications (
+          id, target_type, target_identifier, category, confidence, classification_source, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, 1.0, ?, ?, ?)`,
+        [nextDbId('cls'), targetType, cleanId, category, source, now, now]
+      );
+    }
+
+    if (!this.inTransaction) {
+      this.persistToDisk();
+    }
+  }
+
+  public resetClassification(
+    targetType: 'domain' | 'application',
+    targetIdentifier: string
+  ): void {
+    const cleanId = targetIdentifier.trim().toLowerCase();
+    this.getDb().run(
+      'DELETE FROM activity_classifications WHERE target_type = ? AND target_identifier = ?',
+      [targetType, cleanId]
+    );
+    if (!this.inTransaction) {
+      this.persistToDisk();
+    }
+  }
+
+  // --- Phase 2 Goals & Explicit Goal Mapping ---
+
+  private getGoalMappingsMap(): Map<
+    string,
+    { applications: string[]; domains: string[] }
+  > {
+    const rows = this.queryAll<{
+      goal_id: string;
+      target_type: 'application' | 'domain';
+      target_identifier: string;
+    }>('SELECT goal_id, target_type, target_identifier FROM goal_mappings');
+
+    const map = new Map<string, { applications: string[]; domains: string[] }>();
+    for (const row of rows) {
+      const entry = map.get(row.goal_id) ?? { applications: [], domains: [] };
+      if (row.target_type === 'application') {
+        entry.applications.push(row.target_identifier);
+      } else {
+        entry.domains.push(row.target_identifier);
+      }
+      map.set(row.goal_id, entry);
+    }
+    return map;
+  }
+
+  public createGoal(input: {
+    title: string;
+    targetMinutes: number;
+    category: ActivityCategory;
+    notes?: string;
+    mappedApplications?: string[];
+    mappedDomains?: string[];
+  }): PersistedGoalItem {
+    const now = new Date().toISOString();
+    const id = nextDbId('goal');
+    const safeTarget = Math.max(5, Math.min(720, Math.round(input.targetMinutes)));
+
+    this.transaction(() => {
+      this.getDb().run(
+        `INSERT INTO goals (
+          id, title, target_minutes, completed, category, notes, created_at, updated_at
+        ) VALUES (?, ?, ?, 0, ?, ?, ?, ?)`,
+        [id, input.title.trim(), safeTarget, input.category, input.notes?.trim() ?? null, now, now]
+      );
+
+      this.replaceGoalMappingsInternal(
+        id,
+        input.mappedApplications ?? [],
+        input.mappedDomains ?? [],
+        now
+      );
+    });
+
+    return this.getGoals().find((g) => g.id === id)!;
+  }
+
+  public updateGoal(input: {
+    id: string;
+    title?: string;
+    targetMinutes?: number;
+    completed?: boolean;
+    category?: ActivityCategory;
+    notes?: string;
+  }): void {
+    const existing = this.queryOne<{
+      id: string;
+      title: string;
+      target_minutes: number;
+      completed: number;
+      category: ActivityCategory;
+      notes: string | null;
+    }>('SELECT * FROM goals WHERE id = ?', [input.id]);
+
+    if (!existing) {
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const title = input.title !== undefined ? input.title.trim() || existing.title : existing.title;
+    const targetMinutes =
+      input.targetMinutes !== undefined
+        ? Math.max(5, Math.min(720, Math.round(input.targetMinutes)))
+        : existing.target_minutes;
+    const completed =
+      input.completed !== undefined ? (input.completed ? 1 : 0) : existing.completed;
+    const category = input.category ?? existing.category;
+    const notes = input.notes !== undefined ? input.notes.trim() || null : existing.notes;
+
+    this.getDb().run(
+      `UPDATE goals
+       SET title = ?, target_minutes = ?, completed = ?, category = ?, notes = ?, updated_at = ?
+       WHERE id = ?`,
+      [title, targetMinutes, completed, category, notes, now, input.id]
+    );
+    if (!this.inTransaction) {
+      this.persistToDisk();
+    }
+  }
+
+  public deleteGoal(goalId: string): void {
+    this.transaction(() => {
+      this.getDb().run('DELETE FROM goal_mappings WHERE goal_id = ?', [goalId]);
+      this.getDb().run('DELETE FROM goals WHERE id = ?', [goalId]);
+    });
+  }
+
+  private replaceGoalMappingsInternal(
+    goalId: string,
+    mappedApplications: readonly string[],
+    mappedDomains: readonly string[],
+    nowIso: string
+  ): void {
+    this.getDb().run('DELETE FROM goal_mappings WHERE goal_id = ?', [goalId]);
+
+    for (const appId of mappedApplications) {
+      const clean = appId.trim().toLowerCase();
+      if (!clean) continue;
+      // Enforce unique mapping: reassign target exclusively to this goal so one interval never counts twice.
+      this.getDb().run(
+        'DELETE FROM goal_mappings WHERE target_type = ? AND target_identifier = ?',
+        ['application', clean]
+      );
+      this.getDb().run(
+        `INSERT INTO goal_mappings (id, goal_id, target_type, target_identifier, created_at)
+         VALUES (?, ?, 'application', ?, ?)`,
+        [nextDbId('gmap'), goalId, clean, nowIso]
+      );
+    }
+
+    for (const domain of mappedDomains) {
+      const clean = domain.trim().toLowerCase();
+      if (!clean) continue;
+      this.getDb().run(
+        'DELETE FROM goal_mappings WHERE target_type = ? AND target_identifier = ?',
+        ['domain', clean]
+      );
+      this.getDb().run(
+        `INSERT INTO goal_mappings (id, goal_id, target_type, target_identifier, created_at)
+         VALUES (?, ?, 'domain', ?, ?)`,
+        [nextDbId('gmap'), goalId, clean, nowIso]
+      );
+    }
+  }
+
+  public setGoalMappings(
+    goalId: string,
+    mappedApplications: readonly string[],
+    mappedDomains: readonly string[]
+  ): void {
+    const now = new Date().toISOString();
+    this.transaction(() => {
+      this.replaceGoalMappingsInternal(goalId, mappedApplications, mappedDomains, now);
+    });
+  }
+
+  public getGoals(
+    dayStartIso: string = resolveDateFilterRange().startIso,
+    nowIso: string = new Date().toISOString()
+  ): PersistedGoalItem[] {
+    const rows = this.queryAll<{
+      id: string;
+      title: string;
+      target_minutes: number;
+      completed: number;
+      category: ActivityCategory;
+      notes: string | null;
+      created_at: string;
+      updated_at: string;
+    }>('SELECT * FROM goals ORDER BY created_at DESC');
+
+    const mappings = this.getGoalMappingsMap();
+    const apps = this.getApplicationsSummary(dayStartIso, nowIso);
+    const websites = this.getWebsitesSummary(dayStartIso, nowIso);
+    const classifications = this.getClassifications();
+    const rules = this.getDomainRules();
+
+    const appSecondsMap = new Map<string, number>();
+    for (const app of apps) {
+      // Unknown applications never count as goal-aligned.
+      if (app.category !== 'unknown') {
+        appSecondsMap.set(app.id.toLowerCase(), app.totalActiveSeconds);
+      }
+    }
+
+    const domainSecondsMap = new Map<string, number>();
+    for (const site of websites) {
+      if (site.category !== 'unknown') {
+        domainSecondsMap.set(site.domain.toLowerCase(), site.totalSeconds);
+      }
+    }
+
+    // Track browser seconds already attributed to domain mappings so mapping both Chrome and github.com doesn't double-count.
+    return rows.map((row) => {
+      const m = mappings.get(row.id) ?? { applications: [], domains: [] };
+      let trackedSeconds = 0;
+
+      for (const appId of m.applications) {
+        const clean = appId.toLowerCase();
+        const cls = resolveTargetClassification({
+          targetType: 'application',
+          targetIdentifier: clean,
+          classifications,
+          domainRules: rules,
+        });
+        if (cls.category === 'unknown') {
+          continue;
+        }
+        trackedSeconds += appSecondsMap.get(clean) ?? 0;
+      }
+
+      for (const domain of m.domains) {
+        const clean = domain.toLowerCase();
+        const cls = resolveTargetClassification({
+          targetType: 'domain',
+          targetIdentifier: clean,
+          classifications,
+          domainRules: rules,
+        });
+        if (cls.category === 'unknown') {
+          continue;
+        }
+        trackedSeconds += domainSecondsMap.get(clean) ?? 0;
+      }
+
+      return {
+        id: row.id,
+        title: row.title,
+        targetMinutes: row.target_minutes,
+        completed: row.completed === 1,
+        category: row.category,
+        notes: row.notes ?? undefined,
+        mappedApplications: m.applications,
+        mappedDomains: m.domains,
+        trackedSecondsToday: trackedSeconds,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      };
+    });
+  }
+
+  // --- User Settings ---
 
   public getUserSettings(): PersistedUserSettings {
     const row = this.queryOne<{
       id: number;
       tracking_enabled: number;
+      browser_tracking_enabled?: number;
       idle_threshold_seconds: number;
       polling_interval_ms: number;
       pet_visible: number;
@@ -420,6 +1030,7 @@ export class CompanionSqliteDatabase {
     return {
       id: row.id,
       trackingEnabled: row.tracking_enabled === 1,
+      browserTrackingEnabled: (row.browser_tracking_enabled ?? 1) === 1,
       idleThresholdSeconds: row.idle_threshold_seconds,
       pollingIntervalMs: row.polling_interval_ms,
       petVisible: row.pet_visible === 1,
@@ -435,6 +1046,7 @@ export class CompanionSqliteDatabase {
       Pick<
         PersistedUserSettings,
         | 'trackingEnabled'
+        | 'browserTrackingEnabled'
         | 'idleThresholdSeconds'
         | 'pollingIntervalMs'
         | 'petVisible'
@@ -453,6 +1065,7 @@ export class CompanionSqliteDatabase {
     this.getDb().run(
       `UPDATE user_settings
        SET tracking_enabled = ?,
+           browser_tracking_enabled = ?,
            idle_threshold_seconds = ?,
            polling_interval_ms = ?,
            pet_visible = ?,
@@ -462,6 +1075,7 @@ export class CompanionSqliteDatabase {
        WHERE id = 1`,
       [
         next.trackingEnabled ? 1 : 0,
+        next.browserTrackingEnabled ? 1 : 0,
         next.idleThresholdSeconds,
         next.pollingIntervalMs,
         next.petVisible ? 1 : 0,
@@ -505,21 +1119,115 @@ export class CompanionSqliteDatabase {
     };
   }
 
-  public getTodaySummary(dayStartIso: string, nowIso: string = new Date().toISOString()): TodayActivitySummary {
+  // --- Aggregations & Attribution (No Double Counting) ---
+
+  private computeParentAwareBrowserSeconds(
+    parentSessionId: string,
+    parentDurationSeconds: number,
+    nowMs: number
+  ): { totalAttributed: number; items: BrowserSessionRecord[] } {
     const rows = this.queryAll<{
+      id: string;
+      browser_name: string;
+      domain: string;
+      parent_activity_session_id: string;
+      started_at: string;
+      ended_at: string | null;
+      duration_seconds: number;
+      end_reason: SessionEndReason | null;
+      created_at: string;
+    }>(
+      'SELECT * FROM browser_sessions WHERE parent_activity_session_id = ? ORDER BY started_at ASC',
+      [parentSessionId]
+    );
+
+    let remainingBudget = Math.max(0, parentDurationSeconds);
+    let totalAttributed = 0;
+    const items: BrowserSessionRecord[] = [];
+
+    for (const row of rows) {
+      let dur = Math.max(0, Number(row.duration_seconds));
+      if (row.ended_at === null) {
+        const startMs = Date.parse(row.started_at);
+        if (Number.isFinite(startMs)) {
+          dur = Math.max(dur, Math.round((nowMs - startMs) / 1000));
+        }
+      }
+      // Strictly clamp domain interval so child browser domains never exceed parent browser interval.
+      const clampedDur = Math.min(dur, remainingBudget);
+      remainingBudget = Math.max(0, remainingBudget - clampedDur);
+      totalAttributed += clampedDur;
+
+      items.push({
+        id: row.id,
+        browserName: row.browser_name,
+        domain: row.domain,
+        parentActivitySessionId: row.parent_activity_session_id,
+        startedAt: row.started_at,
+        endedAt: row.ended_at,
+        durationSeconds: clampedDur,
+        endReason: row.end_reason,
+        createdAt: row.created_at,
+      });
+    }
+
+    return { totalAttributed, items };
+  }
+
+  public getBrowserSessionsByParent(
+    parentIds: readonly string[],
+    nowIso: string = new Date().toISOString()
+  ): Record<string, BrowserSessionRecord[]> {
+    const result: Record<string, BrowserSessionRecord[]> = {};
+    if (parentIds.length === 0) {
+      return result;
+    }
+    const nowMs = Date.parse(nowIso);
+    for (const id of parentIds) {
+      const parent = this.queryOne<{
+        started_at: string;
+        ended_at: string | null;
+        duration_seconds: number;
+      }>('SELECT started_at, ended_at, duration_seconds FROM activity_sessions WHERE id = ?', [
+        id,
+      ]);
+      if (!parent) continue;
+      let parentDur = Math.max(0, Number(parent.duration_seconds));
+      if (parent.ended_at === null) {
+        const startMs = Date.parse(parent.started_at);
+        if (Number.isFinite(startMs)) {
+          parentDur = Math.max(parentDur, Math.round((nowMs - startMs) / 1000));
+        }
+      }
+      const { items } = this.computeParentAwareBrowserSeconds(id, parentDur, nowMs);
+      if (items.length > 0) {
+        result[id] = items;
+      }
+    }
+    return result;
+  }
+
+  public getTodaySummary(
+    dayStartIso: string,
+    nowIso: string = new Date().toISOString()
+  ): TodayActivitySummary {
+    const rows = this.queryAll<{
+      id: string;
+      application_id: string;
       session_type: SessionType;
       started_at: string;
       ended_at: string | null;
       duration_seconds: number;
     }>(
-      `SELECT session_type, started_at, ended_at, duration_seconds
+      `SELECT id, application_id, session_type, started_at, ended_at, duration_seconds
        FROM activity_sessions
-       WHERE started_at >= ? OR ended_at IS NULL`,
-      [dayStartIso]
+       WHERE (started_at >= ? AND started_at <= ?) OR ended_at IS NULL`,
+      [dayStartIso, nowIso]
     );
 
     const summary: TodayActivitySummary = {
       activeSeconds: 0,
+      browserActiveSeconds: 0,
       idleSeconds: 0,
       lockedSeconds: 0,
       unknownSeconds: 0,
@@ -537,6 +1245,9 @@ export class CompanionSqliteDatabase {
       }
       if (row.session_type === 'active') {
         summary.activeSeconds += seconds;
+        if (isBrowserApplicationId(row.application_id)) {
+          summary.browserActiveSeconds += seconds;
+        }
       } else if (row.session_type === 'idle') {
         summary.idleSeconds += seconds;
       } else if (row.session_type === 'locked') {
@@ -547,6 +1258,85 @@ export class CompanionSqliteDatabase {
     }
 
     return summary;
+  }
+
+  public getCategoryBreakdown(
+    dayStartIso: string,
+    nowIso: string = new Date().toISOString()
+  ): CategoryBreakdownTotals {
+    const totals: CategoryBreakdownTotals = {
+      productive: 0,
+      learning: 0,
+      communication: 0,
+      entertainment: 0,
+      neutral: 0,
+      unknown: 0,
+    };
+
+    const rows = this.queryAll<{
+      id: string;
+      application_id: string;
+      started_at: string;
+      ended_at: string | null;
+      duration_seconds: number;
+    }>(
+      `SELECT id, application_id, started_at, ended_at, duration_seconds
+       FROM activity_sessions
+       WHERE session_type = 'active'
+         AND ((started_at >= ? AND started_at <= ?) OR ended_at IS NULL)`,
+      [dayStartIso, nowIso]
+    );
+
+    const classifications = this.getClassifications();
+    const rules = this.getDomainRules();
+    const nowMs = Date.parse(nowIso);
+
+    for (const row of rows) {
+      let seconds = Math.max(0, Number(row.duration_seconds));
+      if (row.ended_at === null) {
+        const startMs = Date.parse(row.started_at);
+        if (Number.isFinite(startMs) && Number.isFinite(nowMs)) {
+          seconds = Math.max(seconds, Math.round((nowMs - startMs) / 1000));
+        }
+      }
+
+      if (isBrowserApplicationId(row.application_id)) {
+        const { totalAttributed, items } = this.computeParentAwareBrowserSeconds(
+          row.id,
+          seconds,
+          nowMs
+        );
+        for (const item of items) {
+          const resolved = resolveTargetClassification({
+            targetType: 'domain',
+            targetIdentifier: item.domain,
+            classifications,
+            domainRules: rules,
+          });
+          totals[resolved.category] += item.durationSeconds;
+        }
+        const remainder = Math.max(0, seconds - totalAttributed);
+        if (remainder > 0) {
+          const fallbackAppCls = resolveTargetClassification({
+            targetType: 'application',
+            targetIdentifier: row.application_id,
+            classifications,
+            domainRules: rules,
+          });
+          totals[fallbackAppCls.category] += remainder;
+        }
+      } else {
+        const resolved = resolveTargetClassification({
+          targetType: 'application',
+          targetIdentifier: row.application_id,
+          classifications,
+          domainRules: rules,
+        });
+        totals[resolved.category] += seconds;
+      }
+    }
+
+    return totals;
   }
 
   public getApplicationsSummary(
@@ -568,12 +1358,32 @@ export class CompanionSqliteDatabase {
       dayStartIso
         ? `SELECT application_id, started_at, ended_at, duration_seconds
            FROM activity_sessions
-           WHERE session_type = 'active' AND (started_at >= ? OR ended_at IS NULL)`
+           WHERE session_type = 'active' AND ((started_at >= ? AND started_at <= ?) OR ended_at IS NULL)`
         : `SELECT application_id, started_at, ended_at, duration_seconds
            FROM activity_sessions
            WHERE session_type = 'active'`,
-      dayStartIso ? [dayStartIso] : []
+      dayStartIso ? [dayStartIso, nowIso] : []
     );
+
+    const classifications = this.getClassifications();
+    const rules = this.getDomainRules();
+    const goalMappings = this.queryAll<{
+      goal_id: string;
+      title: string;
+      target_identifier: string;
+    }>(
+      `SELECT gm.goal_id, g.title, gm.target_identifier
+       FROM goal_mappings gm
+       JOIN goals g ON g.id = gm.goal_id
+       WHERE gm.target_type = 'application'`
+    );
+    const goalByApp = new Map<string, { id: string; title: string }>();
+    for (const gm of goalMappings) {
+      goalByApp.set(gm.target_identifier.toLowerCase(), {
+        id: gm.goal_id,
+        title: gm.title,
+      });
+    }
 
     const nowMs = Date.parse(nowIso);
     const agg = new Map<
@@ -609,23 +1419,143 @@ export class CompanionSqliteDatabase {
       if (!stats && dayStartIso) {
         continue;
       }
+      const cls = resolveTargetClassification({
+        targetType: 'application',
+        targetIdentifier: app.id,
+        classifications,
+        domainRules: rules,
+      });
+      const goal = goalByApp.get(app.id.toLowerCase());
       result.push({
         id: app.id,
         executableName: app.executable_name,
         displayName: app.display_name,
+        category: cls.category,
+        classificationSource: cls.source,
         totalActiveSeconds: stats?.totalSeconds ?? 0,
         sessionsCount: stats?.count ?? 0,
         lastUsedAt: stats?.lastUsedAt ?? null,
+        associatedGoalId: goal?.id ?? null,
+        associatedGoalTitle: goal?.title ?? null,
       });
     }
 
     return result.sort((a, b) => b.totalActiveSeconds - a.totalActiveSeconds);
   }
 
+  public getWebsitesSummary(
+    dayStartIso?: string,
+    nowIso: string = new Date().toISOString()
+  ): WebsiteSummary[] {
+    const parentRows = this.queryAll<{
+      id: string;
+      started_at: string;
+      ended_at: string | null;
+      duration_seconds: number;
+    }>(
+      dayStartIso
+        ? `SELECT id, started_at, ended_at, duration_seconds
+           FROM activity_sessions
+           WHERE session_type = 'active' AND ((started_at >= ? AND started_at <= ?) OR ended_at IS NULL)`
+        : `SELECT id, started_at, ended_at, duration_seconds
+           FROM activity_sessions
+           WHERE session_type = 'active'`,
+      dayStartIso ? [dayStartIso, nowIso] : []
+    );
+
+    const classifications = this.getClassifications();
+    const rules = this.getDomainRules();
+    const goalRows = this.queryAll<{
+      goal_id: string;
+      title: string;
+      target_identifier: string;
+    }>(
+      `SELECT gm.goal_id, g.title, gm.target_identifier
+       FROM goal_mappings gm
+       JOIN goals g ON g.id = gm.goal_id
+       WHERE gm.target_type = 'domain'`
+    );
+    const goalByDomain = new Map<string, { id: string; title: string }>();
+    for (const g of goalRows) {
+      goalByDomain.set(g.target_identifier.toLowerCase(), {
+        id: g.goal_id,
+        title: g.title,
+      });
+    }
+
+    const nowMs = Date.parse(nowIso);
+    const agg = new Map<
+      string,
+      { totalSeconds: number; count: number; lastVisitedAt: string | null }
+    >();
+
+    for (const parent of parentRows) {
+      let parentDur = Math.max(0, Number(parent.duration_seconds));
+      if (parent.ended_at === null) {
+        const startMs = Date.parse(parent.started_at);
+        if (Number.isFinite(startMs)) {
+          parentDur = Math.max(parentDur, Math.round((nowMs - startMs) / 1000));
+        }
+      }
+      const { items } = this.computeParentAwareBrowserSeconds(
+        parent.id,
+        parentDur,
+        nowMs
+      );
+      for (const item of items) {
+        const entry = agg.get(item.domain) ?? {
+          totalSeconds: 0,
+          count: 0,
+          lastVisitedAt: null,
+        };
+        entry.totalSeconds += item.durationSeconds;
+        entry.count += 1;
+        const last = item.endedAt ?? item.startedAt;
+        if (!entry.lastVisitedAt || last > entry.lastVisitedAt) {
+          entry.lastVisitedAt = last;
+        }
+        agg.set(item.domain, entry);
+      }
+    }
+
+    const websites: WebsiteSummary[] = [];
+    for (const [domain, stats] of agg.entries()) {
+      const cls = resolveTargetClassification({
+        targetType: 'domain',
+        targetIdentifier: domain,
+        classifications,
+        domainRules: rules,
+      });
+      const goal = goalByDomain.get(domain.toLowerCase());
+      const excluded = rules.some(
+        (r) => !r.isEnabled && matchesDomainPattern(domain, r.domainPattern)
+      );
+      websites.push({
+        domain,
+        displayName: cls.displayName ?? formatDomainDisplayName(domain),
+        category: cls.category,
+        classificationSource: cls.source,
+        isExcluded: excluded,
+        totalSeconds: stats.totalSeconds,
+        sessionsCount: stats.count,
+        lastVisitedAt: stats.lastVisitedAt,
+        associatedGoalId: goal?.id ?? null,
+        associatedGoalTitle: goal?.title ?? null,
+      });
+    }
+
+    return websites.sort((a, b) => b.totalSeconds - a.totalSeconds);
+  }
+
   public getRecentSessions(
     limit = 40,
-    nowIso: string = new Date().toISOString()
+    nowIso: string = new Date().toISOString(),
+    filters?: ActivityFilterOptions
   ): PersistedActivitySession[] {
+    const range = filters
+      ? resolveDateFilterRange(filters, new Date(nowIso))
+      : null;
+
     const rows = this.queryAll<{
       id: string;
       application_id: string;
@@ -638,10 +1568,17 @@ export class CompanionSqliteDatabase {
       end_reason: SessionEndReason | null;
       created_at: string;
       updated_at: string;
-    }>('SELECT * FROM activity_sessions ORDER BY started_at DESC LIMIT ?', [limit]);
+    }>(
+      range
+        ? `SELECT * FROM activity_sessions
+           WHERE (started_at >= ? AND started_at <= ?) OR ended_at IS NULL
+           ORDER BY started_at DESC LIMIT ?`
+        : 'SELECT * FROM activity_sessions ORDER BY started_at DESC LIMIT ?',
+      range ? [range.startIso, range.endIso, limit] : [limit]
+    );
 
     const nowMs = Date.parse(nowIso);
-    return rows.map((row) => {
+    let sessions = rows.map((row) => {
       let durationSeconds = Math.max(0, Number(row.duration_seconds));
       if (row.ended_at === null) {
         const startMs = Date.parse(row.started_at);
@@ -666,6 +1603,57 @@ export class CompanionSqliteDatabase {
         updatedAt: row.updated_at,
       };
     });
+
+    if (filters?.applicationId && filters.applicationId !== 'all') {
+      sessions = sessions.filter((s) => s.applicationId === filters.applicationId);
+    }
+
+    if (filters?.domain && filters.domain !== 'all') {
+      const targetDomain = filters.domain.toLowerCase();
+      const parentMap = this.getBrowserSessionsByParent(
+        sessions.map((s) => s.id),
+        nowIso
+      );
+      sessions = sessions.filter((s) =>
+        (parentMap[s.id] ?? []).some((b) => b.domain.toLowerCase() === targetDomain)
+      );
+    }
+
+    if (filters?.category && filters.category !== 'all') {
+      const targetCategory = filters.category;
+      const classifications = this.getClassifications();
+      const rules = this.getDomainRules();
+      const parentMap = this.getBrowserSessionsByParent(
+        sessions.map((s) => s.id),
+        nowIso
+      );
+      sessions = sessions.filter((s) => {
+        if (isBrowserApplicationId(s.applicationId)) {
+          const children = parentMap[s.id] ?? [];
+          if (children.length > 0) {
+            return children.some(
+              (b) =>
+                resolveTargetClassification({
+                  targetType: 'domain',
+                  targetIdentifier: b.domain,
+                  classifications,
+                  domainRules: rules,
+                }).category === targetCategory
+            );
+          }
+        }
+        return (
+          resolveTargetClassification({
+            targetType: 'application',
+            targetIdentifier: s.applicationId,
+            classifications,
+            domainRules: rules,
+          }).category === targetCategory
+        );
+      });
+    }
+
+    return sessions;
   }
 
   public close(): void {

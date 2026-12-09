@@ -1,16 +1,28 @@
-import React, { useState } from 'react';
-import { CheckCircle2, Circle, Pencil, Plus, Trash2, X } from 'lucide-react';
-import { ACTIVITY_CATEGORIES, formatMinutes } from '@shared/categories';
-import type { ActivityCategory, GoalItem } from '@shared/types';
+import React, { useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Circle,
+  Link2,
+  Pencil,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  ACTIVITY_CATEGORIES,
+  formatDurationSeconds,
+  formatMinutes,
+} from '@shared/categories';
+import type { ActivityCategory, PersistedGoalItem } from '@shared/types';
 import { useCompanionState } from '@renderer/app/CompanionStateContext';
 import { Card, CardHeader } from '@renderer/components/Card';
-import { CategoryBadge, DemoBadge } from '@renderer/components/Badge';
+import { CategoryBadge } from '@renderer/components/Badge';
 import { ProgressBar } from '@renderer/components/ProgressBar';
 
 interface GoalFormState {
   title: string;
   targetMinutes: number;
-  completedMinutes: number;
   category: ActivityCategory;
   notes: string;
 }
@@ -18,59 +30,120 @@ interface GoalFormState {
 const DEFAULT_FORM: GoalFormState = {
   title: '',
   targetMinutes: 60,
-  completedMinutes: 0,
   category: 'productive',
   notes: '',
 };
 
 export const GoalsPage: React.FC = () => {
-  const { goals, addGoal, updateGoal, deleteGoal, toggleGoalCompleted } =
-    useCompanionState();
+  const {
+    goals,
+    activityData,
+    addGoal,
+    updateGoal,
+    deleteGoal,
+    toggleGoalCompleted,
+    setGoalMappings,
+  } = useCompanionState();
 
   const [newGoalForm, setNewGoalForm] = useState<GoalFormState>(DEFAULT_FORM);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [editingGoalId, setEditingGoalId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<GoalFormState>(DEFAULT_FORM);
+  const [mappingGoalId, setMappingGoalId] = useState<string | null>(null);
+  const [draftApps, setDraftApps] = useState<string[]>([]);
+  const [draftDomains, setDraftDomains] = useState<string[]>([]);
 
-  const handleCreateSubmit = (event: React.FormEvent) => {
+  const goalOwnerByApp = useMemo(() => {
+    const map = new Map<string, PersistedGoalItem>();
+    for (const g of goals) {
+      for (const appId of g.mappedApplications) {
+        map.set(appId, g);
+      }
+    }
+    return map;
+  }, [goals]);
+
+  const goalOwnerByDomain = useMemo(() => {
+    const map = new Map<string, PersistedGoalItem>();
+    for (const g of goals) {
+      for (const domain of g.mappedDomains) {
+        map.set(domain, g);
+      }
+    }
+    return map;
+  }, [goals]);
+
+  const handleCreateSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!newGoalForm.title.trim()) {
       return;
     }
-    addGoal({
-      title: newGoalForm.title,
+    await addGoal({
+      title: newGoalForm.title.trim(),
       targetMinutes: newGoalForm.targetMinutes,
       category: newGoalForm.category,
-      notes: newGoalForm.notes,
+      notes: newGoalForm.notes.trim() || undefined,
     });
     setNewGoalForm(DEFAULT_FORM);
     setShowCreateForm(false);
   };
 
-  const startEditing = (goal: GoalItem) => {
+  const startEditing = (goal: PersistedGoalItem) => {
     setEditingGoalId(goal.id);
     setEditForm({
       title: goal.title,
       targetMinutes: goal.targetMinutes,
-      completedMinutes: goal.completedMinutes,
       category: goal.category,
       notes: goal.notes ?? '',
     });
   };
 
-  const handleEditSubmit = (event: React.FormEvent, goalId: string) => {
+  const handleEditSubmit = async (event: React.FormEvent, goalId: string) => {
     event.preventDefault();
     if (!editForm.title.trim()) {
       return;
     }
-    updateGoal(goalId, {
-      title: editForm.title,
+    await updateGoal({
+      id: goalId,
+      title: editForm.title.trim(),
       targetMinutes: editForm.targetMinutes,
-      completedMinutes: editForm.completedMinutes,
       category: editForm.category,
       notes: editForm.notes.trim() || undefined,
     });
     setEditingGoalId(null);
+  };
+
+  const openMappingEditor = (goal: PersistedGoalItem) => {
+    if (mappingGoalId === goal.id) {
+      setMappingGoalId(null);
+      return;
+    }
+    setMappingGoalId(goal.id);
+    setDraftApps(goal.mappedApplications);
+    setDraftDomains(goal.mappedDomains);
+  };
+
+  const toggleDraftApp = (appId: string) => {
+    setDraftApps((prev) =>
+      prev.includes(appId) ? prev.filter((id) => id !== appId) : [...prev, appId],
+    );
+  };
+
+  const toggleDraftDomain = (domain: string) => {
+    setDraftDomains((prev) =>
+      prev.includes(domain)
+        ? prev.filter((d) => d !== domain)
+        : [...prev, domain],
+    );
+  };
+
+  const handleSaveMappings = async (goalId: string) => {
+    await setGoalMappings({
+      goalId,
+      mappedApplications: draftApps,
+      mappedDomains: draftDomains,
+    });
+    setMappingGoalId(null);
   };
 
   const completedCount = goals.filter((goal) => goal.completed).length;
@@ -79,44 +152,39 @@ export const GoalsPage: React.FC = () => {
     <div className="space-y-5">
       <Card>
         <CardHeader
-          title="Daily Goals (In-Memory Demo)"
-          subtitle="Create, edit, complete, or remove goals for this session. Persistence arrives in Phase 1."
+          title="Daily Goals & Explicit Activity Mapping"
+          subtitle="Persisted in SQLite. Map specific applications or website domains to track goal progress without double-counting."
           rightSlot={
-            <div className="flex items-center gap-2">
-              <DemoBadge label="IN-MEMORY ONLY" />
-              <button
-                type="button"
-                onClick={() => setShowCreateForm((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 shadow-sm transition hover:brightness-110 focus:outline-none focus:ring-2 focus:ring-orange-300"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                New Goal
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setShowCreateForm((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 shadow-sm transition hover:brightness-110 focus:outline-none focus:ring-2 focus:ring-orange-300"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              New Goal
+            </button>
           }
         />
 
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/5 bg-surface-950/60 px-4 py-2.5 text-xs text-slate-300">
           <span>
-            <strong className="font-semibold text-white">{completedCount}</strong> of{' '}
-            <strong className="font-semibold text-white">{goals.length}</strong> goals
-            completed
+            <strong className="text-white">{completedCount}</strong> of{' '}
+            <strong className="text-white">{goals.length}</strong> goals completed
           </span>
           <span className="text-slate-400">
-            Goal-to-application mapping &amp; goal SQLite sync will arrive in Phase 2.
+            Exclusive mapping: each app or domain counts toward at most one goal;
+            unclassified (&ldquo;Unknown&rdquo;) time is excluded.
           </span>
         </div>
 
         {showCreateForm && (
           <form
-            onSubmit={handleCreateSubmit}
+            onSubmit={(e) => void handleCreateSubmit(e)}
+            className="mb-5 space-y-3 rounded-2xl border border-orange-500/30 bg-surface-950/85 p-4"
             aria-label="Create new goal"
-            className="mb-5 space-y-3 rounded-2xl border border-orange-500/30 bg-surface-950/90 p-4"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-orange-200">
-                Create Demo Goal
-              </h3>
+              <h3 className="text-sm font-semibold text-white">Create Goal</h3>
               <button
                 type="button"
                 onClick={() => setShowCreateForm(false)}
@@ -143,7 +211,7 @@ export const GoalsPage: React.FC = () => {
                   onChange={(e) =>
                     setNewGoalForm((prev) => ({ ...prev, title: e.target.value }))
                   }
-                  placeholder="e.g., Study algorithms for 90 minutes"
+                  placeholder="e.g., Learn System Design"
                   className="w-full rounded-xl border border-white/10 bg-surface-900 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-orange-400 focus:outline-none"
                 />
               </div>
@@ -237,28 +305,30 @@ export const GoalsPage: React.FC = () => {
           </form>
         )}
 
-        {/* Goals List */}
         {goals.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-white/15 bg-surface-950/50 p-8 text-center">
-            <p className="text-sm font-medium text-slate-300">No demo goals yet.</p>
+            <p className="text-sm font-medium text-slate-300">No goals created yet.</p>
             <p className="mt-1 text-xs text-slate-500">
-              Click &ldquo;New Goal&rdquo; above to add one for this session.
+              Click &ldquo;New Goal&rdquo; above and explicitly associate apps or
+              domains to measure progress from your recorded activity.
             </p>
           </div>
         ) : (
           <div className="space-y-3">
             {goals.map((goal) => {
               const isEditing = editingGoalId === goal.id;
+              const isMapping = mappingGoalId === goal.id;
+
               if (isEditing) {
                 return (
                   <form
                     key={goal.id}
-                    onSubmit={(e) => handleEditSubmit(e, goal.id)}
+                    onSubmit={(e) => void handleEditSubmit(e, goal.id)}
                     aria-label={`Edit goal ${goal.title}`}
                     className="space-y-3 rounded-2xl border border-orange-500/35 bg-surface-950/90 p-4"
                   >
                     <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
-                      <div className="md:col-span-5">
+                      <div className="md:col-span-6">
                         <label
                           htmlFor={`edit-title-${goal.id}`}
                           className="mb-1 block text-xs text-slate-400"
@@ -279,29 +349,7 @@ export const GoalsPage: React.FC = () => {
                           className="w-full rounded-xl border border-white/10 bg-surface-900 px-3 py-1.5 text-sm text-white focus:border-orange-400 focus:outline-none"
                         />
                       </div>
-                      <div className="md:col-span-2">
-                        <label
-                          htmlFor={`edit-completed-${goal.id}`}
-                          className="mb-1 block text-xs text-slate-400"
-                        >
-                          Done (min)
-                        </label>
-                        <input
-                          id={`edit-completed-${goal.id}`}
-                          type="number"
-                          min={0}
-                          max={720}
-                          value={editForm.completedMinutes}
-                          onChange={(e) =>
-                            setEditForm((prev) => ({
-                              ...prev,
-                              completedMinutes: Number(e.target.value) || 0,
-                            }))
-                          }
-                          className="w-full rounded-xl border border-white/10 bg-surface-900 px-3 py-1.5 font-mono text-sm text-white focus:border-orange-400 focus:outline-none"
-                        />
-                      </div>
-                      <div className="md:col-span-2">
+                      <div className="md:col-span-3">
                         <label
                           htmlFor={`edit-target-${goal.id}`}
                           className="mb-1 block text-xs text-slate-400"
@@ -391,6 +439,8 @@ export const GoalsPage: React.FC = () => {
                 );
               }
 
+              const targetSeconds = Math.max(60, goal.targetMinutes * 60);
+
               return (
                 <div
                   key={goal.id}
@@ -400,7 +450,7 @@ export const GoalsPage: React.FC = () => {
                     <div className="flex items-start gap-3">
                       <button
                         type="button"
-                        onClick={() => toggleGoalCompleted(goal.id)}
+                        onClick={() => void toggleGoalCompleted(goal.id)}
                         aria-label={
                           goal.completed
                             ? `Mark "${goal.title}" incomplete`
@@ -438,14 +488,11 @@ export const GoalsPage: React.FC = () => {
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() =>
-                          updateGoal(goal.id, {
-                            completedMinutes: goal.completedMinutes + 15,
-                          })
-                        }
-                        className="rounded-lg border border-white/10 bg-surface-900 px-2.5 py-1 font-mono text-[11px] text-slate-300 transition hover:border-orange-500/35 hover:text-orange-200"
+                        onClick={() => openMappingEditor(goal)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-surface-900 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition hover:border-orange-500/35 hover:text-orange-200"
                       >
-                        +15m
+                        <Link2 className="h-3 w-3" aria-hidden="true" />
+                        Map Apps &amp; Domains
                       </button>
                       <button
                         type="button"
@@ -457,7 +504,7 @@ export const GoalsPage: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => deleteGoal(goal.id)}
+                        onClick={() => void deleteGoal(goal.id)}
                         aria-label={`Delete goal ${goal.title}`}
                         className="rounded-lg border border-white/10 bg-surface-900 p-1.5 text-slate-400 transition hover:border-rose-500/40 hover:text-rose-300"
                       >
@@ -466,11 +513,41 @@ export const GoalsPage: React.FC = () => {
                     </div>
                   </div>
 
+                  {/* Mapped badges */}
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                    {goal.mappedApplications.length === 0 &&
+                    goal.mappedDomains.length === 0 ? (
+                      <span className="text-slate-500">
+                        No applications or domains mapped yet.
+                      </span>
+                    ) : (
+                      <>
+                        {goal.mappedApplications.map((appId) => (
+                          <span
+                            key={`app-${appId}`}
+                            className="rounded-md border border-white/10 bg-surface-900 px-2 py-0.5 font-mono text-slate-300"
+                          >
+                            app:{appId}
+                          </span>
+                        ))}
+                        {goal.mappedDomains.map((domain) => (
+                          <span
+                            key={`dom-${domain}`}
+                            className="rounded-md border border-orange-500/25 bg-orange-500/10 px-2 py-0.5 font-mono text-orange-200"
+                          >
+                            {domain}
+                          </span>
+                        ))}
+                      </>
+                    )}
+                  </div>
+
+                  {/* Progress bar backed by SQLite trackedSecondsToday */}
                   <div className="mt-3 flex items-center gap-3">
                     <div className="flex-1">
                       <ProgressBar
-                        value={goal.completedMinutes}
-                        max={goal.targetMinutes}
+                        value={goal.trackedSecondsToday}
+                        max={targetSeconds}
                         barClassName={
                           goal.completed
                             ? 'bg-emerald-400'
@@ -479,11 +556,134 @@ export const GoalsPage: React.FC = () => {
                         ariaLabel={`${goal.title} progress`}
                       />
                     </div>
-                    <span className="w-28 text-right font-mono text-xs text-slate-300">
-                      {formatMinutes(goal.completedMinutes)} /{' '}
+                    <span className="w-36 text-right font-mono text-xs text-slate-300">
+                      {formatDurationSeconds(goal.trackedSecondsToday)} /{' '}
                       {formatMinutes(goal.targetMinutes)}
                     </span>
                   </div>
+
+                  {/* Explicit Mapping Drawer */}
+                  {isMapping && (
+                    <div className="mt-4 space-y-3 rounded-xl border border-orange-500/25 bg-surface-900/90 p-3.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-white">
+                          Associate Applications &amp; Domains with &ldquo;{goal.title}&rdquo;
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setMappingGoalId(null)}
+                          className="text-xs text-slate-400 hover:text-white"
+                        >
+                          Close
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                        <div>
+                          <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                            Applications
+                          </div>
+                          {activityData.applications.length === 0 ? (
+                            <p className="text-xs text-slate-500">
+                              No detected applications recorded yet.
+                            </p>
+                          ) : (
+                            <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
+                              {activityData.applications.map((app) => {
+                                const checked = draftApps.includes(app.id);
+                                const owner = goalOwnerByApp.get(app.id);
+                                const ownedElsewhere =
+                                  owner && owner.id !== goal.id;
+                                return (
+                                  <label
+                                    key={app.id}
+                                    className="flex items-start justify-between gap-2 rounded-lg border border-white/5 bg-surface-950/70 px-2.5 py-1.5 text-xs"
+                                  >
+                                    <span className="flex items-center gap-2 text-slate-200">
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={() => toggleDraftApp(app.id)}
+                                        className="accent-orange-500"
+                                      />
+                                      <span>{app.displayName}</span>
+                                    </span>
+                                    <span className="text-[10px] text-slate-400">
+                                      {app.category === 'unknown'
+                                        ? 'Unknown (excluded)'
+                                        : ownedElsewhere
+                                          ? `On "${owner.title}"`
+                                          : app.category}
+                                    </span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        <div>
+                          <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                            Website Domains
+                          </div>
+                          {activityData.websites.length === 0 ? (
+                            <p className="text-xs text-slate-500">
+                              No website domains recorded yet.
+                            </p>
+                          ) : (
+                            <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
+                              {activityData.websites.map((site) => {
+                                const checked = draftDomains.includes(site.domain);
+                                const owner = goalOwnerByDomain.get(site.domain);
+                                const ownedElsewhere =
+                                  owner && owner.id !== goal.id;
+                                return (
+                                  <label
+                                    key={site.domain}
+                                    className="flex items-start justify-between gap-2 rounded-lg border border-white/5 bg-surface-950/70 px-2.5 py-1.5 text-xs"
+                                  >
+                                    <span className="flex items-center gap-2 font-mono text-slate-200">
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={() =>
+                                          toggleDraftDomain(site.domain)
+                                        }
+                                        className="accent-orange-500"
+                                      />
+                                      <span>{site.domain}</span>
+                                    </span>
+                                    <span className="text-[10px] text-slate-400">
+                                      {site.category === 'unknown'
+                                        ? 'Unknown (excluded)'
+                                        : ownedElsewhere
+                                          ? `On "${owner.title}"`
+                                          : site.category}
+                                    </span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/5 pt-2.5">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-400">
+                          <AlertCircle className="h-3.5 w-3.5 text-amber-400" />
+                          Classify &ldquo;Unknown&rdquo; entries in Applications or
+                          Websites before expecting goal credit.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveMappings(goal.id)}
+                          className="rounded-lg bg-orange-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-orange-400"
+                        >
+                          Save Mappings
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}

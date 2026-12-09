@@ -1,9 +1,13 @@
 import type {
+  ActivityCategory,
   ActivityDashboardData,
+  ActivityFilterOptions,
   CompanionAppStateSnapshot,
   NavSection,
   PetMood,
 } from './types';
+import { VALID_ACTIVITY_CATEGORIES } from './categories';
+import { isValidNormalizedDomain } from './domain';
 
 export const IPC_CHANNELS = {
   OPEN_DASHBOARD: 'companion:open-dashboard',
@@ -24,6 +28,18 @@ export const IPC_CHANNELS = {
   SET_TRACKING_ENABLED: 'companion:set-tracking-enabled',
   UPDATE_MONITOR_SETTINGS: 'companion:update-monitor-settings',
   OPEN_PET_CONTEXT_MENU: 'companion:open-pet-context-menu',
+  // Phase 2 browser tracking, classification, rules, and goal mapping channels
+  SET_BROWSER_TRACKING_ENABLED: 'companion:set-browser-tracking-enabled',
+  CLEAR_BROWSER_HISTORY: 'companion:clear-browser-history',
+  SET_CLASSIFICATION: 'companion:set-classification',
+  RESET_CLASSIFICATION: 'companion:reset-classification',
+  UPSERT_DOMAIN_RULE: 'companion:upsert-domain-rule',
+  DELETE_DOMAIN_RULE: 'companion:delete-domain-rule',
+  CREATE_GOAL: 'companion:create-goal',
+  UPDATE_GOAL: 'companion:update-goal',
+  DELETE_GOAL: 'companion:delete-goal',
+  SET_GOAL_MAPPINGS: 'companion:set-goal-mappings',
+  REGISTER_NATIVE_HOST: 'companion:register-native-host',
   // Main -> Renderer push channels
   APP_STATE_CHANGED: 'companion:app-state-changed',
   DASHBOARD_NAVIGATE_EVENT: 'companion:dashboard-navigate',
@@ -34,6 +50,7 @@ export const IPC_CHANNELS = {
 export const VALID_NAV_SECTIONS: readonly NavSection[] = [
   'overview',
   'activity',
+  'websites',
   'goals',
   'applications',
   'insights',
@@ -58,12 +75,56 @@ export interface MonitorSettingsUpdate {
   pollingIntervalMs?: number;
 }
 
+export interface ClassificationUpdateInput {
+  targetType: 'domain' | 'application';
+  targetIdentifier: string;
+  category: ActivityCategory;
+}
+
+export interface DomainRuleInput {
+  domainPattern: string;
+  displayName?: string;
+  category: ActivityCategory;
+  isEnabled: boolean;
+}
+
+export interface GoalCreateInput {
+  title: string;
+  targetMinutes: number;
+  category: ActivityCategory;
+  notes?: string;
+  mappedApplications?: string[];
+  mappedDomains?: string[];
+}
+
+export interface GoalUpdateInput {
+  id: string;
+  title?: string;
+  targetMinutes?: number;
+  completed?: boolean;
+  category?: ActivityCategory;
+  notes?: string;
+}
+
+export interface GoalMappingsUpdateInput {
+  goalId: string;
+  mappedApplications: string[];
+  mappedDomains: string[];
+}
+
 export function isValidNavSection(value: unknown): value is NavSection {
   return typeof value === 'string' && VALID_NAV_SECTIONS.includes(value as NavSection);
 }
 
 export function isValidPetMood(value: unknown): value is PetMood {
   return typeof value === 'string' && VALID_PET_MOODS.includes(value as PetMood);
+}
+
+export function isValidActivityCategory(value: unknown): value is ActivityCategory {
+  return (
+    typeof value === 'string' &&
+    VALID_ACTIVITY_CATEGORIES.includes(value as ActivityCategory)
+  );
 }
 
 export function isValidBoolean(value: unknown): value is boolean {
@@ -124,6 +185,115 @@ export function isValidMonitorSettingsUpdate(
   return true;
 }
 
+export function isValidClassificationUpdate(
+  value: unknown
+): value is ClassificationUpdateInput {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const candidate = value as Record<string, unknown>;
+  return (
+    (candidate.targetType === 'domain' || candidate.targetType === 'application') &&
+    typeof candidate.targetIdentifier === 'string' &&
+    candidate.targetIdentifier.trim().length > 0 &&
+    isValidActivityCategory(candidate.category)
+  );
+}
+
+export function isValidDomainRuleInput(value: unknown): value is DomainRuleInput {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const candidate = value as Record<string, unknown>;
+  if (typeof candidate.domainPattern !== 'string' || !candidate.domainPattern.trim()) {
+    return false;
+  }
+  const cleaned = candidate.domainPattern.trim().replace(/^\*\./, '');
+  if (!isValidNormalizedDomain(cleaned)) {
+    return false;
+  }
+  return (
+    (candidate.displayName === undefined || typeof candidate.displayName === 'string') &&
+    isValidActivityCategory(candidate.category) &&
+    typeof candidate.isEnabled === 'boolean'
+  );
+}
+
+export function isValidGoalCreateInput(value: unknown): value is GoalCreateInput {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const c = value as Record<string, unknown>;
+  return (
+    typeof c.title === 'string' &&
+    c.title.trim().length > 0 &&
+    typeof c.targetMinutes === 'number' &&
+    Number.isFinite(c.targetMinutes) &&
+    c.targetMinutes >= 5 &&
+    c.targetMinutes <= 720 &&
+    isValidActivityCategory(c.category)
+  );
+}
+
+export function isValidGoalUpdateInput(value: unknown): value is GoalUpdateInput {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const c = value as Record<string, unknown>;
+  if (typeof c.id !== 'string' || !c.id.trim()) {
+    return false;
+  }
+  if (c.title !== undefined && (typeof c.title !== 'string' || !c.title.trim())) {
+    return false;
+  }
+  if (
+    c.targetMinutes !== undefined &&
+    (typeof c.targetMinutes !== 'number' ||
+      !Number.isFinite(c.targetMinutes) ||
+      c.targetMinutes < 5 ||
+      c.targetMinutes > 720)
+  ) {
+    return false;
+  }
+  if (c.completed !== undefined && typeof c.completed !== 'boolean') {
+    return false;
+  }
+  if (c.category !== undefined && !isValidActivityCategory(c.category)) {
+    return false;
+  }
+  return true;
+}
+
+export function isValidGoalMappingsUpdate(
+  value: unknown
+): value is GoalMappingsUpdateInput {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const c = value as Record<string, unknown>;
+  return (
+    typeof c.goalId === 'string' &&
+    c.goalId.trim().length > 0 &&
+    Array.isArray(c.mappedApplications) &&
+    c.mappedApplications.every((item) => typeof item === 'string') &&
+    Array.isArray(c.mappedDomains) &&
+    c.mappedDomains.every((item) => typeof item === 'string')
+  );
+}
+
+export function isValidActivityFilters(value: unknown): value is ActivityFilterOptions {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const c = value as Record<string, unknown>;
+  return (
+    c.datePreset === 'today' ||
+    c.datePreset === 'yesterday' ||
+    c.datePreset === 'last7days' ||
+    c.datePreset === 'custom'
+  );
+}
+
 export interface CompanionBridgeApi {
   openDashboard: (section?: NavSection) => Promise<CompanionAppStateSnapshot>;
   navigateDashboard: (section: NavSection) => Promise<CompanionAppStateSnapshot>;
@@ -136,7 +306,7 @@ export interface CompanionBridgeApi {
   dismissInvitation: () => Promise<CompanionAppStateSnapshot>;
   acceptInvitation: () => Promise<CompanionAppStateSnapshot>;
   triggerDemoInvitation: () => Promise<CompanionAppStateSnapshot>;
-  getActivityData: () => Promise<ActivityDashboardData>;
+  getActivityData: (filters?: ActivityFilterOptions) => Promise<ActivityDashboardData>;
   pauseTracking: () => Promise<ActivityDashboardData>;
   resumeTracking: () => Promise<ActivityDashboardData>;
   setTrackingEnabled: (enabled: boolean) => Promise<ActivityDashboardData>;
@@ -144,6 +314,29 @@ export interface CompanionBridgeApi {
     update: MonitorSettingsUpdate
   ) => Promise<ActivityDashboardData>;
   openPetContextMenu: () => Promise<void>;
+  // Phase 2 IPC methods
+  setBrowserTrackingEnabled: (enabled: boolean) => Promise<ActivityDashboardData>;
+  clearBrowserHistory: () => Promise<ActivityDashboardData>;
+  setClassification: (
+    input: ClassificationUpdateInput
+  ) => Promise<ActivityDashboardData>;
+  resetClassification: (
+    targetType: 'domain' | 'application',
+    targetIdentifier: string
+  ) => Promise<ActivityDashboardData>;
+  upsertDomainRule: (rule: DomainRuleInput) => Promise<ActivityDashboardData>;
+  deleteDomainRule: (domainPattern: string) => Promise<ActivityDashboardData>;
+  createGoal: (input: GoalCreateInput) => Promise<ActivityDashboardData>;
+  updateGoal: (input: GoalUpdateInput) => Promise<ActivityDashboardData>;
+  deleteGoal: (goalId: string) => Promise<ActivityDashboardData>;
+  setGoalMappings: (
+    input: GoalMappingsUpdateInput
+  ) => Promise<ActivityDashboardData>;
+  registerNativeHost: (extensionId: string) => Promise<{
+    ok: boolean;
+    manifestPath: string;
+    message: string;
+  }>;
   onAppStateChanged: (
     listener: (snapshot: CompanionAppStateSnapshot) => void
   ) => () => void;

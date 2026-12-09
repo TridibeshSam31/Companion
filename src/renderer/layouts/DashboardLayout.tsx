@@ -4,6 +4,7 @@ import {
   AppWindow,
   Eye,
   EyeOff,
+  Globe,
   LayoutDashboard,
   PauseCircle,
   PlayCircle,
@@ -31,25 +32,31 @@ const NAV_ITEMS: readonly NavItemConfig[] = [
   {
     id: 'overview',
     label: 'Overview',
-    description: 'Daily activity summary and companion overview',
+    description: 'Daily computer & browser summary with category breakdown',
     icon: LayoutDashboard,
   },
   {
     id: 'activity',
     label: 'Activity',
-    description: 'Live foreground tracking, idle & lock timeline',
+    description: 'Unified application and website domain timeline',
     icon: Activity,
+  },
+  {
+    id: 'websites',
+    label: 'Websites',
+    description: 'Detected domains, category rules, and exclusions',
+    icon: Globe,
   },
   {
     id: 'goals',
     label: 'Goals',
-    description: 'Personal study and work targets',
+    description: 'Goals with explicit application and domain mapping',
     icon: Target,
   },
   {
     id: 'applications',
     label: 'Applications',
-    description: 'Applications detected on this Windows PC',
+    description: 'Detected desktop apps and browser domain breakdowns',
     icon: AppWindow,
   },
   {
@@ -61,7 +68,7 @@ const NAV_ITEMS: readonly NavItemConfig[] = [
   {
     id: 'settings',
     label: 'Settings',
-    description: 'Tracking controls, privacy, and desktop pet preferences',
+    description: 'Tracking, browser native host, privacy, and pet preferences',
     icon: Settings,
   },
 ];
@@ -101,9 +108,15 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) =>
     activityData.monitoringStatus === 'active' ||
     activityData.monitoringStatus === 'paused';
 
+  const browserBadgeClass =
+    activityData.browserConnectionStatus === 'connected'
+      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+      : activityData.browserConnectionStatus === 'paused'
+        ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+        : 'border-slate-500/30 bg-surface-900 text-slate-300';
+
   return (
     <div className="flex min-h-screen bg-surface-950 text-slate-100">
-      {/* Subtle ambient warmth */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_top_right,rgba(249,115,22,0.07),transparent_45%)]"
@@ -112,7 +125,6 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) =>
       {/* Sidebar */}
       <aside className="relative z-10 flex w-64 shrink-0 flex-col justify-between border-r border-white/10 bg-surface-900/95 px-4 py-5">
         <div>
-          {/* Product Branding */}
           <div className="mb-6 flex items-center gap-3 px-2">
             <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-orange-500/25 bg-surface-950">
               <OrangeCatSvg mood={petMood} size={38} />
@@ -122,12 +134,11 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) =>
                 COMPANION
               </span>
               <p className="text-[11px] text-slate-400">
-                Local-First Windows Pet
+                Desktop &amp; Browser Intelligence
               </p>
             </div>
           </div>
 
-          {/* Primary Navigation */}
           <nav aria-label="Main navigation" className="space-y-1">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
@@ -220,6 +231,12 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) =>
 
           <div className="flex flex-wrap items-center gap-2.5">
             <MonitoringStatusPill status={activityData.monitoringStatus} />
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium capitalize ${browserBadgeClass}`}
+            >
+              <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+              Chrome: {activityData.browserConnectionStatus}
+            </span>
             {canToggleTracking && (
               <button
                 type="button"

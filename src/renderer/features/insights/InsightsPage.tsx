@@ -1,5 +1,5 @@
 import React from 'react';
-import { BarChart3, Clock, Info, Sparkles } from 'lucide-react';
+import { BarChart3, Clock, Globe, Info, Sparkles } from 'lucide-react';
 import { formatDurationSeconds } from '@shared/categories';
 import { useCompanionState } from '@renderer/app/CompanionStateContext';
 import { Card, CardHeader } from '@renderer/components/Card';
@@ -8,13 +8,14 @@ import { OrangeCatSvg } from '@renderer/features/pet/OrangeCatSvg';
 
 export const InsightsPage: React.FC = () => {
   const { activityData, petMood } = useCompanionState();
-  const { todaySummary, applications } = activityData;
+  const { todaySummary, applications, websites } = activityData;
 
   const hasData =
     todaySummary.sessionsCount > 0 ||
     todaySummary.activeSeconds > 0 ||
     todaySummary.idleSeconds > 0;
   const topApp = applications[0] ?? null;
+  const topWebsite = websites[0] ?? null;
 
   return (
     <div className="space-y-5">
@@ -34,8 +35,8 @@ export const InsightsPage: React.FC = () => {
               </span>
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-              Phase 1 summarizes only measured local SQLite metrics. No AI/LLM
-              reflection or external analysis runs in this phase.
+              Phase 2 summarizes only measured local SQLite metrics across apps
+              and browser domains. Intelligent daily reflections arrive in Phase 3.
             </p>
           </div>
         </div>
@@ -58,7 +59,11 @@ export const InsightsPage: React.FC = () => {
               <span className="font-mono font-semibold text-orange-300">
                 {formatDurationSeconds(todaySummary.activeSeconds)}
               </span>{' '}
-              of active foreground time and{' '}
+              of active foreground time (including{' '}
+              <span className="font-mono font-semibold text-amber-300">
+                {formatDurationSeconds(todaySummary.browserActiveSeconds)}
+              </span>{' '}
+              in browsers) and{' '}
               <span className="font-mono font-semibold text-sky-300">
                 {formatDurationSeconds(todaySummary.idleSeconds)}
               </span>{' '}
@@ -68,21 +73,40 @@ export const InsightsPage: React.FC = () => {
 
           <Card>
             <CardHeader
-              title="Most-Focused Application"
-              rightSlot={<BarChart3 className="h-4 w-4 text-emerald-400" />}
+              title="Top App & Top Website"
+              rightSlot={
+                topWebsite ? (
+                  <Globe className="h-4 w-4 text-amber-400" />
+                ) : (
+                  <BarChart3 className="h-4 w-4 text-emerald-400" />
+                )
+              }
             />
             <p className="text-sm text-slate-200">
               {topApp ? (
                 <>
-                  Your most-used application today is{' '}
+                  Top app:{' '}
                   <strong className="text-white">{topApp.displayName}</strong> (
                   <span className="font-mono text-orange-300">
                     {formatDurationSeconds(topApp.totalActiveSeconds)}
-                  </span>{' '}
-                  across {topApp.sessionsCount} sessions).
+                  </span>
+                  ).
                 </>
               ) : (
-                'No foreground applications recorded yet today.'
+                'No foreground applications recorded yet.'
+              )}{' '}
+              {topWebsite && (
+                <>
+                  Top domain:{' '}
+                  <strong className="font-mono text-white">
+                    {topWebsite.domain}
+                  </strong>{' '}
+                  (
+                  <span className="font-mono text-amber-300">
+                    {formatDurationSeconds(topWebsite.totalSeconds)}
+                  </span>
+                  ).
+                </>
               )}
             </p>
           </Card>
@@ -96,11 +120,15 @@ export const InsightsPage: React.FC = () => {
               <span className="font-mono font-semibold text-white">
                 {todaySummary.sessionsCount}
               </span>{' '}
-              activity intervals have been persisted locally today across{' '}
+              activity intervals have been persisted locally across{' '}
               <span className="font-mono font-semibold text-white">
                 {applications.length}
               </span>{' '}
-              detected applications.
+              apps and{' '}
+              <span className="font-mono font-semibold text-white">
+                {websites.length}
+              </span>{' '}
+              domains.
             </p>
           </Card>
         </div>

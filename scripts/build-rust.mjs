@@ -4,9 +4,18 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const rustDir = resolve(rootDir, 'native/activity-monitor');
 const distNativeDir = resolve(rootDir, 'dist/native');
-const targetBinaryName = 'companion-activity-monitor.exe';
+
+export const RUST_CRATES = [
+  {
+    dir: resolve(rootDir, 'native/activity-monitor'),
+    binaryName: 'companion-activity-monitor.exe',
+  },
+  {
+    dir: resolve(rootDir, 'native/native-host'),
+    binaryName: 'companion-native-host.exe',
+  },
+];
 
 export function resolveCargoToolchain() {
   const userHome = process.env.USERPROFILE || process.env.HOME || '';
@@ -56,27 +65,30 @@ export function buildRustSidecar(mode = 'release') {
     args.push('--release');
   }
 
-  const result = spawnSync(cargoExe, args, {
-    cwd: rustDir,
-    env,
-    stdio: 'inherit',
-  });
-
-  if (result.error) {
-    throw result.error;
-  }
-  if (result.status !== 0) {
-    throw new Error(`cargo build exited with code ${result.status}`);
-  }
-
-  const builtExe = resolve(rustDir, 'target', mode, targetBinaryName);
-  if (!existsSync(builtExe)) {
-    throw new Error(`Expected Rust binary not found at ${builtExe}`);
-  }
-
   mkdirSync(distNativeDir, { recursive: true });
-  copyFileSync(builtExe, resolve(distNativeDir, targetBinaryName));
-  console.log(`[build-rust] Built and staged ${resolve(distNativeDir, targetBinaryName)}`);
+
+  for (const crate of RUST_CRATES) {
+    const result = spawnSync(cargoExe, args, {
+      cwd: crate.dir,
+      env,
+      stdio: 'inherit',
+    });
+
+    if (result.error) {
+      throw result.error;
+    }
+    if (result.status !== 0) {
+      throw new Error(`cargo build in ${crate.dir} exited with code ${result.status}`);
+    }
+
+    const builtExe = resolve(crate.dir, 'target', mode, crate.binaryName);
+    if (!existsSync(builtExe)) {
+      throw new Error(`Expected Rust binary not found at ${builtExe}`);
+    }
+
+    copyFileSync(builtExe, resolve(distNativeDir, crate.binaryName));
+    console.log(`[build-rust] Built and staged ${resolve(distNativeDir, crate.binaryName)}`);
+  }
 }
 
 const isDirectRun =

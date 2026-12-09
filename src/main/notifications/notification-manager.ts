@@ -1,4 +1,5 @@
 import type {
+  BrowserConnectionStatus,
   CompanionAppStateSnapshot,
   MonitoringStatus,
   NavSection,
@@ -49,7 +50,9 @@ export class NotificationCoordinator {
     petVisible: boolean,
     monitoringStatus: MonitoringStatus = 'paused',
     trackingEnabled = true,
-    monitoringError: string | null = null
+    monitoringError: string | null = null,
+    browserTrackingEnabled = true,
+    browserConnectionStatus: BrowserConnectionStatus = 'disconnected'
   ): CompanionAppStateSnapshot {
     return {
       petVisible,
@@ -58,6 +61,8 @@ export class NotificationCoordinator {
       activeSection: this.activeSection,
       monitoringStatus,
       trackingEnabled,
+      browserTrackingEnabled,
+      browserConnectionStatus,
       monitoringError,
     };
   }

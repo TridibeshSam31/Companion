@@ -19,18 +19,41 @@ describe('Production Build Output & Security Verification', () => {
         configFile: resolve(rootDir, 'vite.config.ts'),
         logLevel: 'silent',
       });
+      execFileSync(process.execPath, [resolve(rootDir, 'scripts/build-extension.mjs')], {
+        cwd: rootDir,
+        stdio: 'pipe',
+      });
 
       const mainOut = resolve(rootDir, 'dist/main/index.js');
       const wasmOut = resolve(rootDir, 'dist/main/sql-wasm.wasm');
       const preloadOut = resolve(rootDir, 'dist/preload/index.js');
       const dashboardHtmlPath = resolve(rootDir, 'dist/renderer/index.html');
       const petHtmlPath = resolve(rootDir, 'dist/renderer/pet.html');
+      const extManifestPath = resolve(rootDir, 'extension/dist/manifest.json');
+      const extBgPath = resolve(rootDir, 'extension/dist/background.js');
+      const extPopupPath = resolve(rootDir, 'extension/dist/popup.js');
+      const extPopupHtmlPath = resolve(rootDir, 'extension/dist/popup.html');
 
       expect(existsSync(mainOut)).toBe(true);
       expect(existsSync(wasmOut)).toBe(true);
       expect(existsSync(preloadOut)).toBe(true);
       expect(existsSync(dashboardHtmlPath)).toBe(true);
       expect(existsSync(petHtmlPath)).toBe(true);
+      expect(existsSync(extManifestPath)).toBe(true);
+      expect(existsSync(extBgPath)).toBe(true);
+      expect(existsSync(extPopupPath)).toBe(true);
+      expect(existsSync(extPopupHtmlPath)).toBe(true);
+
+      const extManifest = JSON.parse(readFileSync(extManifestPath, 'utf-8')) as {
+        manifest_version: number;
+        incognito: string;
+        permissions: string[];
+      };
+      expect(extManifest.manifest_version).toBe(3);
+      expect(extManifest.incognito).toBe('not_allowed');
+      expect(extManifest.permissions).toEqual(
+        expect.arrayContaining(['tabs', 'storage', 'nativeMessaging', 'idle']),
+      );
 
       const preloadSource = readFileSync(preloadOut, 'utf-8');
       expect(preloadSource).toContain('companionApi');

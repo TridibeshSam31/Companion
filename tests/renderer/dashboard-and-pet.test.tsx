@@ -14,6 +14,9 @@ function createMockActivityData(
     monitoringStatus: 'active',
     monitoringError: null,
     databaseError: null,
+    browserTrackingEnabled: true,
+    browserConnectionStatus: 'connected',
+    nativeHostManifestRegistered: true,
     currentApplication: {
       applicationId: 'code',
       displayName: 'Visual Studio Code',
@@ -21,29 +24,65 @@ function createMockActivityData(
       processId: 1234,
       startedAt: '2026-12-09T09:15:00.000Z',
     },
+    activeBrowserDomain: {
+      browserName: 'chrome',
+      domain: 'github.com',
+      startedAt: '2026-12-09T09:20:00.000Z',
+    },
     todaySummary: {
       activeSeconds: 2700,
+      browserActiveSeconds: 900,
       idleSeconds: 180,
       lockedSeconds: 60,
       unknownSeconds: 0,
       sessionsCount: 3,
+    },
+    categoryTotalsSeconds: {
+      productive: 1800,
+      learning: 900,
+      communication: 0,
+      entertainment: 0,
+      neutral: 0,
+      unknown: 0,
     },
     applications: [
       {
         id: 'code',
         executableName: 'Code.exe',
         displayName: 'Visual Studio Code',
+        category: 'productive',
+        classificationSource: 'user_override',
         totalActiveSeconds: 1800,
         sessionsCount: 2,
         lastUsedAt: nowIso,
+        associatedGoalId: null,
+        associatedGoalTitle: null,
       },
       {
         id: 'chrome',
         executableName: 'chrome.exe',
         displayName: 'Google Chrome',
+        category: 'unknown',
+        classificationSource: 'unknown',
         totalActiveSeconds: 900,
         sessionsCount: 1,
         lastUsedAt: '2026-12-09T09:15:00.000Z',
+        associatedGoalId: null,
+        associatedGoalTitle: null,
+      },
+    ],
+    websites: [
+      {
+        domain: 'github.com',
+        displayName: 'GitHub',
+        category: 'learning',
+        classificationSource: 'default_rule',
+        isExcluded: false,
+        totalSeconds: 900,
+        sessionsCount: 1,
+        lastVisitedAt: nowIso,
+        associatedGoalId: null,
+        associatedGoalTitle: null,
       },
     ],
     recentSessions: [
@@ -60,10 +99,53 @@ function createMockActivityData(
         createdAt: '2026-12-09T09:15:00.000Z',
         updatedAt: nowIso,
       },
+      {
+        id: 's2',
+        applicationId: 'chrome',
+        applicationName: 'Google Chrome',
+        processId: 5678,
+        startedAt: '2026-12-09T09:00:00.000Z',
+        endedAt: '2026-12-09T09:15:00.000Z',
+        durationSeconds: 900,
+        sessionType: 'active',
+        endReason: 'application_changed',
+        createdAt: '2026-12-09T09:00:00.000Z',
+        updatedAt: '2026-12-09T09:15:00.000Z',
+      },
     ],
+    browserSessionsByParent: {
+      s2: [
+        {
+          id: 'b1',
+          browserName: 'chrome',
+          domain: 'github.com',
+          parentActivitySessionId: 's2',
+          startedAt: '2026-12-09T09:00:00.000Z',
+          endedAt: '2026-12-09T09:15:00.000Z',
+          durationSeconds: 900,
+          endReason: 'application_changed',
+          createdAt: '2026-12-09T09:00:00.000Z',
+        },
+      ],
+    },
+    domainRules: [
+      {
+        id: 'rule-github',
+        domainPattern: 'github.com',
+        displayName: 'GitHub',
+        category: 'learning',
+        isEnabled: true,
+        createdAt: '2026-12-09T08:00:00.000Z',
+        updatedAt: '2026-12-09T08:00:00.000Z',
+      },
+    ],
+    classifications: [],
+    goals: [],
+    excludedDomains: [],
     settings: {
       id: 1,
       trackingEnabled: true,
+      browserTrackingEnabled: true,
       idleThresholdSeconds: 60,
       pollingIntervalMs: 1000,
       petVisible: true,
@@ -87,6 +169,8 @@ function createMockCompanionApi(
     activeSection: 'overview' as const,
     monitoringStatus: activityData.monitoringStatus,
     trackingEnabled: activityData.settings.trackingEnabled,
+    browserTrackingEnabled: activityData.browserTrackingEnabled,
+    browserConnectionStatus: activityData.browserConnectionStatus,
     monitoringError: activityData.monitoringError,
   };
 
@@ -121,6 +205,21 @@ function createMockCompanionApi(
       petMood: 'happy',
     }),
     setTrackingEnabled: vi.fn().mockResolvedValue(activityData),
+    setBrowserTrackingEnabled: vi.fn().mockResolvedValue(activityData),
+    clearBrowserHistory: vi.fn().mockResolvedValue(activityData),
+    setClassification: vi.fn().mockResolvedValue(activityData),
+    resetClassification: vi.fn().mockResolvedValue(activityData),
+    upsertDomainRule: vi.fn().mockResolvedValue(activityData),
+    deleteDomainRule: vi.fn().mockResolvedValue(activityData),
+    createGoal: vi.fn().mockResolvedValue(activityData),
+    updateGoal: vi.fn().mockResolvedValue(activityData),
+    deleteGoal: vi.fn().mockResolvedValue(activityData),
+    setGoalMappings: vi.fn().mockResolvedValue(activityData),
+    registerNativeHost: vi.fn().mockResolvedValue({
+      ok: true,
+      manifestPath: 'C:\\mock\\com.companion.native_host.json',
+      message: 'Registered mock host',
+    }),
     updateMonitorSettings: vi.fn().mockResolvedValue(activityData),
     openPetContextMenu: vi.fn().mockResolvedValue(undefined),
     onAppStateChanged: vi.fn(() => () => {}),
@@ -143,17 +242,24 @@ describe('COMPANION Phase 1 Dashboard UI & Real Activity Integration', () => {
 
     expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument();
     expect(screen.getAllByText(/Monitoring: Active/i).length).toBeGreaterThan(0);
-    expect(screen.getByText('45m')).toBeInTheDocument();
+    expect(screen.getAllByText('45m').length).toBeGreaterThan(0);
     expect(screen.queryByText(/DEMO DATA/i)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Activity' }));
     expect(screen.getByRole('heading', { name: 'Activity' })).toBeInTheDocument();
     expect(screen.getByText('Code.exe · PID 1234 · Started', { exact: false })).toBeInTheDocument();
+    expect(screen.getByText('Chrome / github.com')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Websites' }));
+    expect(screen.getByRole('heading', { name: 'Websites' })).toBeInTheDocument();
+    expect(screen.getAllByText('github.com').length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByRole('button', { name: 'Applications' }));
     expect(screen.getByRole('heading', { name: 'Applications' })).toBeInTheDocument();
     expect(screen.getByText('Visual Studio Code')).toBeInTheDocument();
     expect(screen.getByText('Google Chrome')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Domain Breakdown/i }));
+    expect(screen.getByText('github.com')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Insights' }));
     expect(screen.getByRole('heading', { name: 'Insights' })).toBeInTheDocument();
@@ -165,6 +271,12 @@ describe('COMPANION Phase 1 Dashboard UI & Real Activity Integration', () => {
     expect(
       screen.getByLabelText('Enable local Windows activity tracking')
     ).toBeChecked();
+    expect(
+      screen.getByLabelText('Enable Chrome active-tab domain tracking')
+    ).toBeChecked();
+
+    fireEvent.click(screen.getByLabelText('Enable Chrome active-tab domain tracking'));
+    expect(mockApi.setBrowserTrackingEnabled).toHaveBeenCalledWith(false);
 
     fireEvent.change(screen.getByLabelText('Idle detection threshold'), {
       target: { value: '120' },
@@ -223,7 +335,7 @@ describe('COMPANION Phase 1 Dashboard UI & Real Activity Integration', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('SQLite disk read error');
   });
 
-  it('supports in-memory Goal CRUD interactions', () => {
+  it('supports in-memory Goal CRUD interactions when bridge is absent', async () => {
     window.companionApi = undefined;
     render(<DashboardApp initialSection="goals" />);
 
@@ -236,7 +348,9 @@ describe('COMPANION Phase 1 Dashboard UI & Real Activity Integration', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Create Goal' }));
 
-    expect(screen.getByText('Practice TypeScript Generics')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText('Practice TypeScript Generics')).toBeInTheDocument();
+    });
 
     fireEvent.click(
       screen.getByRole('button', { name: 'Edit goal Practice TypeScript Generics' })
@@ -248,14 +362,18 @@ describe('COMPANION Phase 1 Dashboard UI & Real Activity Integration', () => {
       target: { value: 'Master TypeScript Generics' },
     });
     fireEvent.click(within(editForm).getByRole('button', { name: 'Save Changes' }));
-    expect(screen.getByText('Master TypeScript Generics')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText('Master TypeScript Generics')).toBeInTheDocument();
+    });
 
     fireEvent.click(
       screen.getByRole('button', { name: 'Delete goal Master TypeScript Generics' })
     );
-    expect(
-      screen.queryByText('Master TypeScript Generics')
-    ).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.queryByText('Master TypeScript Generics')
+      ).not.toBeInTheDocument();
+    });
   });
 
   it('renders all 5 pet states and supports click, drag, and context menu on FloatingPetView', async () => {

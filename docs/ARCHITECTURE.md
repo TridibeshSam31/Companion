@@ -1,52 +1,56 @@
-# COMPANION — Architecture Overview (Phase 1)
+# COMPANION — Architecture Overview (Phase 2)
 
-## 1. Multi-Process & Sidecar Architecture
+## 1. Multi-Process & Browser Intelligence Architecture
 
 ```
-Windows Operating System (Win32 APIs)
-        │
-        ▼
-Rust Activity Monitor Sidecar (native/activity-monitor/)
-  - GetForegroundWindow + GetWindowThreadProcessId + QueryFullProcessImageNameW
-  - GetLastInputInfo (idle threshold)
-  - WTSRegisterSessionNotification (lock/unlock)
-  - WM_POWERBROADCAST (sleep/wake)
-        │
-        │ Versioned JSON Lines Protocol over stdio (docs/PROTOCOL.md)
-        ▼
-Electron Main Process (src/main/)
-  ├── ActivityMonitorService (sidecar lifecycle, recovery, pause/resume)
-  ├── SessionEngine (deterministic timestamp & monotonic interval state machine)
-  ├── CompanionSqliteDatabase (sql.js WASM SQLite + migrations + atomic disk writes)
-  ├── PetStateManager (monitoring state -> neutral pet mood mapping)
-  ├── DashboardWindowManager (singleton focus/restore)
-  ├── PetWindowManager (transparent, non-focusable, persisted workArea position)
-  ├── TrayManager (native tray icon + quick actions)
-  └── Validated IPC Router (src/main/ipc/index.ts)
-        │
-        │ contextBridge (window.companionApi)
-        ▼
-Sandboxed Preload (src/preload/index.ts) ──► React Renderer (src/renderer/)
-                                               ├── Dashboard (index.html)
-                                               └── Floating Pet (pet.html)
+Windows Operating System (Win32 APIs)          Chrome MV3 Extension (extension/)
+        │                                               │ tabs / windows / idle
+        ▼                                               ▼
+Rust Activity Monitor (native/activity-monitor)  Rust Native Host (native/native-host)
+        │ JSON Lines (stdio)                            │ Authenticated Named Pipe
+        └──────────────────────┬────────────────────────┘
+                               ▼
+                 Electron Main Process (src/main/)
+                   ├── ActivityMonitorService (sidecar + pipe lifecycle, recovery)
+                   ├── SessionEngine (foreground/idle/lock/sleep intervals)
+                   ├── BrowserSessionEngine (parent-child domain attribution)
+                   ├── ClassificationEngine (override -> rule -> default -> unknown)
+                   ├── CompanionSqliteDatabase (sql.js v2 schema + atomic writes)
+                   ├── PetStateManager (state -> neutral pet mood)
+                   ├── DashboardWindowManager & PetWindowManager
+                   └── Validated IPC Router (src/main/ipc/index.ts)
+                               │ contextBridge (window.companionApi)
+                               ▼
+                   Sandboxed Preload -> React Renderer (src/renderer/)
 ```
 
-## 2. Directory Responsibilities
-- `native/activity-monitor/` — Rust Windows activity sidecar crate (`config.rs`, `protocol.rs`, `foreground.rs`, `idle.rs`, `session.rs`, `windows_events.rs`, `monitor.rs`, `main.rs`).
-- `src/shared/` — Shared TypeScript interfaces, IPC channel constants, runtime validators, and duration helpers.
-- `src/main/database/` — Versioned SQLite migrations and `CompanionSqliteDatabase` (`sql.js` with atomic temp-file rename persistence).
-- `src/main/monitoring/` — Protocol validator, deterministic `SessionEngine`, and `ActivityMonitorService`.
-- `src/main/pet/` — `PetStateManager` mapping real monitoring/idle/lock/error state to neutral pet states.
-- `src/main/windows/` & `src/main/tray/` — Dual-window lifecycle, display clamping, and system tray.
-- `src/preload/` — Single-file CJS preload bundle exposing narrow typed `window.companionApi`.
-- `src/renderer/` — React UI (`app/`, `components/`, `layouts/`, `features/`, `lib/`, `mock-data/`, `styles/`, `types/`).
+---
 
-## 3. SQLite Persistence & Crash Recovery
-- Stored locally at `path.join(app.getPath('userData'), 'companion.db')`.
-- Tables: `activity_sessions`, `applications`, `activity_events`, `user_settings`, `schema_migrations`.
-- On startup, `recoverUnfinishedSessions` closes any `ended_at IS NULL` rows left from an unexpected crash using their last `updated_at` (`end_reason = 'recovery'`), ensuring zero downtime inflation and zero negative durations.
+## 2. Parent-Child Browser Session Attribution (No Double Counting)
+- `activity_sessions` tracks foreground Windows applications (`Code.exe`, `chrome.exe`, etc.).
+- `browser_sessions` attaches website intervals (`github.com`, `youtube.com`) to the currently active browser `activity_session` via `parent_activity_session_id` (`FOREIGN KEY ... ON DELETE CASCADE`).
+- **Time invariant:**
+  - `TodayActivitySummary.activeSeconds` sums `activity_sessions` **only** (`Chrome 60m + VS Code 30m = 90m`, never `90m + 60m`).
+  - `BrowserSessionEngine` ensures child domain intervals can only start while a browser parent interval is active, clamps child end times when the parent closes (`application_changed`, `idle_threshold`, `workstation_locked`, `system_suspend`, `tracking_paused`, `application_shutdown`), and rejects background-tab/incognito/excluded-domain activity.
+  - `getCategoryBreakdown()` splits each browser session's duration across its child domain categories plus any unattributed remainder so category totals equal `activeSeconds`.
+
+---
+
+## 3. SQLite Schema (Version 2)
+Stored locally at `path.join(app.getPath('userData'), 'companion.db')` with `PRAGMA foreign_keys = ON`:
+- **Phase 1 tables:** `activity_sessions`, `applications`, `activity_events`, `user_settings`, `schema_migrations`
+- **Phase 2 additions:**
+  - `user_settings.browser_tracking_enabled`
+  - `browser_sessions` (`id`, `browser_name`, `domain`, `parent_activity_session_id`, `started_at`, `ended_at`, `duration_seconds`, `end_reason`, `created_at`)
+  - `domain_rules` (`id`, `domain_pattern`, `display_name`, `category`, `is_enabled`, `created_at`, `updated_at`)
+  - `browser_connections` (`id`, `browser_name`, `connection_status`, `connected_at`, `disconnected_at`)
+  - `activity_classifications` (`id`, `target_type`, `target_identifier`, `category`, `confidence`, `classification_source`, `created_at`, `updated_at`)
+  - `goals` & `goal_mappings` (exclusive `target_type + target_identifier` unique index so an interval never double-counts across multiple goals)
+
+---
 
 ## 4. Build Pipeline
-- **Rust Sidecar:** `scripts/build-rust.mjs` compiles `native/activity-monitor` and stages `dist/native/companion-activity-monitor.exe`.
-- **Electron Main & Preload:** `scripts/build-electron.mjs` bundles `dist/main/index.js`, `dist/preload/index.js`, and copies `dist/main/sql-wasm.wasm`.
-- **Renderer:** `vite build` compiles `dist/renderer/index.html` and `dist/renderer/pet.html` with strict production CSP.
+- **Rust Sidecars (`scripts/build-rust.mjs`):** Builds `companion-activity-monitor.exe` and `companion-native-host.exe` into `dist/native/`.
+- **Electron Main & Preload (`scripts/build-electron.mjs`):** Bundles `dist/main/index.js`, `dist/preload/index.js`, and copies `dist/main/sql-wasm.wasm`.
+- **Renderer (`vite build`):** Compiles `dist/renderer/index.html` and `dist/renderer/pet.html` with strict CSP.
+- **Chrome Extension (`scripts/build-extension.mjs`):** Bundles `extension/dist/{background.js,popup.js,popup.html,popup.css,manifest.json,icons/*}`.

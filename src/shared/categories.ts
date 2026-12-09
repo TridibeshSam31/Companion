@@ -30,6 +30,15 @@ export const ACTIVITY_CATEGORIES: readonly CategoryMeta[] = [
     description: 'Documentation, study materials, and skill building.',
   },
   {
+    id: 'communication',
+    label: 'Communication',
+    colorClass: 'text-emerald-300',
+    barClass: 'bg-emerald-400',
+    badgeClass: 'bg-emerald-400/15 text-emerald-300 border-emerald-400/30',
+    dotColor: '#34d399',
+    description: 'Team chat, study servers, and check-ins.',
+  },
+  {
     id: 'entertainment',
     label: 'Entertainment',
     colorClass: 'text-rose-300',
@@ -39,13 +48,13 @@ export const ACTIVITY_CATEGORIES: readonly CategoryMeta[] = [
     description: 'Videos, streams, and casual leisure breaks.',
   },
   {
-    id: 'communication',
-    label: 'Communication',
-    colorClass: 'text-emerald-300',
-    barClass: 'bg-emerald-400',
-    badgeClass: 'bg-emerald-400/15 text-emerald-300 border-emerald-400/30',
-    dotColor: '#34d399',
-    description: 'Team chat, study servers, and quick check-ins.',
+    id: 'neutral',
+    label: 'Neutral',
+    colorClass: 'text-violet-300',
+    barClass: 'bg-violet-400',
+    badgeClass: 'bg-violet-400/15 text-violet-300 border-violet-400/30',
+    dotColor: '#a78bfa',
+    description: 'General utilities, routine lookups, and neutral tools.',
   },
   {
     id: 'unknown',
@@ -58,12 +67,22 @@ export const ACTIVITY_CATEGORIES: readonly CategoryMeta[] = [
   },
 ] as const;
 
+export const VALID_ACTIVITY_CATEGORIES: readonly ActivityCategory[] = [
+  'productive',
+  'learning',
+  'communication',
+  'entertainment',
+  'neutral',
+  'unknown',
+];
+
 export const CATEGORY_MAP: Record<ActivityCategory, CategoryMeta> = {
   productive: ACTIVITY_CATEGORIES[0]!,
   learning: ACTIVITY_CATEGORIES[1]!,
-  entertainment: ACTIVITY_CATEGORIES[2]!,
-  communication: ACTIVITY_CATEGORIES[3]!,
-  unknown: ACTIVITY_CATEGORIES[4]!,
+  communication: ACTIVITY_CATEGORIES[2]!,
+  entertainment: ACTIVITY_CATEGORIES[3]!,
+  neutral: ACTIVITY_CATEGORIES[4]!,
+  unknown: ACTIVITY_CATEGORIES[5]!,
 };
 
 export function formatMinutes(totalMinutes: number): string {

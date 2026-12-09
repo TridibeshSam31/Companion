@@ -1,8 +1,19 @@
 import React from 'react';
-import { AppWindow, Clock, Coffee, Lock, Layers } from 'lucide-react';
-import { formatDurationSeconds } from '@shared/categories';
+import {
+  AppWindow,
+  Clock,
+  Coffee,
+  Globe,
+  Layers,
+  Lock,
+} from 'lucide-react';
+import {
+  ACTIVITY_CATEGORIES,
+  formatDurationSeconds,
+} from '@shared/categories';
 import { useCompanionState } from '@renderer/app/CompanionStateContext';
 import { Card, CardHeader } from '@renderer/components/Card';
+import { CategoryBadge } from '@renderer/components/Badge';
 import { ProgressBar } from '@renderer/components/ProgressBar';
 import {
   EmptyStatePanel,
@@ -33,14 +44,24 @@ export const OverviewPage: React.FC = () => {
     year: 'numeric',
   });
 
-  const { todaySummary, applications, recentSessions, currentApplication } =
-    activityData;
+  const {
+    todaySummary,
+    categoryTotalsSeconds,
+    applications,
+    websites,
+    recentSessions,
+    currentApplication,
+    activeBrowserDomain,
+    browserConnectionStatus,
+  } = activityData;
   const totalActive = todaySummary.activeSeconds;
 
   const statCards = [
     {
       label: 'Active Computer Time',
-      value: isLoadingActivity ? '—' : formatDurationSeconds(todaySummary.activeSeconds),
+      value: isLoadingActivity
+        ? '—'
+        : formatDurationSeconds(todaySummary.activeSeconds),
       subtext: currentApplication
         ? `Now: ${currentApplication.displayName}`
         : 'Measured foreground time today',
@@ -48,25 +69,37 @@ export const OverviewPage: React.FC = () => {
       accent: 'text-orange-300',
     },
     {
-      label: 'Idle Time',
-      value: isLoadingActivity ? '—' : formatDurationSeconds(todaySummary.idleSeconds),
-      subtext: `Threshold: ${activityData.settings.idleThresholdSeconds}s inactivity`,
-      icon: Coffee,
-      accent: 'text-sky-300',
+      label: 'Browser Active Time',
+      value: isLoadingActivity
+        ? '—'
+        : formatDurationSeconds(todaySummary.browserActiveSeconds),
+      subtext: activeBrowserDomain
+        ? `Domain: ${activeBrowserDomain.domain}`
+        : `Extension: ${browserConnectionStatus}`,
+      icon: Globe,
+      accent: 'text-amber-300',
     },
     {
-      label: 'Locked Time',
-      value: isLoadingActivity ? '—' : formatDurationSeconds(todaySummary.lockedSeconds),
-      subtext: 'Excluded from active totals',
-      icon: Lock,
-      accent: 'text-slate-300',
-    },
-    {
-      label: 'Recorded Sessions',
-      value: isLoadingActivity ? '—' : String(todaySummary.sessionsCount),
-      subtext: 'Persisted locally in SQLite',
+      label: 'Learning + Productive',
+      value: isLoadingActivity
+        ? '—'
+        : formatDurationSeconds(
+            categoryTotalsSeconds.learning + categoryTotalsSeconds.productive,
+          ),
+      subtext: `${formatDurationSeconds(categoryTotalsSeconds.learning)} learning · ${formatDurationSeconds(categoryTotalsSeconds.productive)} productive`,
       icon: Layers,
       accent: 'text-emerald-300',
+    },
+    {
+      label: 'Idle / Locked Time',
+      value: isLoadingActivity
+        ? '—'
+        : formatDurationSeconds(
+            todaySummary.idleSeconds + todaySummary.lockedSeconds,
+          ),
+      subtext: `${formatDurationSeconds(todaySummary.idleSeconds)} idle · ${formatDurationSeconds(todaySummary.lockedSeconds)} locked`,
+      icon: todaySummary.lockedSeconds > 0 ? Lock : Coffee,
+      accent: 'text-sky-300',
     },
   ];
 
@@ -98,7 +131,9 @@ export const OverviewPage: React.FC = () => {
               </div>
               <div className="text-slate-400">
                 {currentApplication
-                  ? `Active: ${currentApplication.displayName}`
+                  ? activeBrowserDomain
+                    ? `Active: ${currentApplication.displayName} (${activeBrowserDomain.domain})`
+                    : `Active: ${currentApplication.displayName}`
                   : 'Local-first activity monitor'}
               </div>
             </div>
@@ -127,6 +162,96 @@ export const OverviewPage: React.FC = () => {
             </Card>
           );
         })}
+      </div>
+
+      {/* Category Breakdown & Most-Used Websites */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <Card className="lg:col-span-6">
+          <CardHeader
+            title="Category Breakdown"
+            subtitle="Attributed across apps and Chrome domains without double counting"
+          />
+          {totalActive === 0 ? (
+            <EmptyStatePanel
+              title="No categorized activity yet"
+              description="Once active sessions are recorded, time by category will appear here."
+            />
+          ) : (
+            <div className="space-y-3">
+              {ACTIVITY_CATEGORIES.map((cat) => {
+                const seconds = categoryTotalsSeconds[cat.id];
+                const pct = Math.round((seconds / Math.max(1, totalActive)) * 100);
+                return (
+                  <div key={cat.id} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <CategoryBadge category={cat.id} />
+                      <span className="font-mono text-slate-200">
+                        {formatDurationSeconds(seconds)} ({pct}%)
+                      </span>
+                    </div>
+                    <ProgressBar
+                      value={seconds}
+                      max={Math.max(1, totalActive)}
+                      ariaLabel={`${cat.label} share`}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Card>
+
+        <Card className="lg:col-span-6">
+          <CardHeader
+            title="Most-Used Websites"
+            subtitle="Normalized browser hostnames inside Chrome active intervals"
+            rightSlot={
+              <button
+                type="button"
+                onClick={() => setActiveSection('websites')}
+                className="rounded-lg border border-white/10 bg-surface-800 px-2.5 py-1 text-xs font-medium text-orange-300 transition hover:border-orange-500/35"
+              >
+                All Websites
+              </button>
+            }
+          />
+          {websites.length === 0 ? (
+            <EmptyStatePanel
+              title="No website domains recorded yet"
+              description="Connect the Chrome extension and browse while Chrome is focused to see website breakdowns."
+            />
+          ) : (
+            <div className="space-y-3">
+              {websites.slice(0, 5).map((site) => (
+                <div
+                  key={site.domain}
+                  className="rounded-xl border border-white/5 bg-surface-950/60 p-3"
+                >
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Globe
+                        className="h-4 w-4 shrink-0 text-orange-400"
+                        aria-hidden="true"
+                      />
+                      <span className="truncate font-mono text-sm font-medium text-slate-100">
+                        {site.domain}
+                      </span>
+                      <CategoryBadge category={site.category} />
+                    </div>
+                    <span className="shrink-0 font-mono text-xs text-slate-200">
+                      {formatDurationSeconds(site.totalSeconds)}
+                    </span>
+                  </div>
+                  <ProgressBar
+                    value={site.totalSeconds}
+                    max={Math.max(1, todaySummary.browserActiveSeconds || totalActive)}
+                    ariaLabel={`${site.domain} active share`}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
       </div>
 
       {/* Most-Used Applications & Recent Activity */}

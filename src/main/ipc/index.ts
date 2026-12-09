@@ -5,19 +5,32 @@ import {
 } from 'electron';
 import {
   IPC_CHANNELS,
+  isValidActivityFilters,
   isValidBoolean,
+  isValidClassificationUpdate,
+  isValidDomainRuleInput,
+  isValidGoalCreateInput,
+  isValidGoalMappingsUpdate,
+  isValidGoalUpdateInput,
   isValidMonitorSettingsUpdate,
   isValidNavSection,
   isValidPetMood,
   isValidPetMoveDelta,
+  type ClassificationUpdateInput,
+  type DomainRuleInput,
+  type GoalCreateInput,
+  type GoalMappingsUpdateInput,
+  type GoalUpdateInput,
   type MonitorSettingsUpdate,
 } from '@shared/ipc';
 import type {
   ActivityDashboardData,
+  ActivityFilterOptions,
   CompanionAppStateSnapshot,
   NavSection,
   PetMood,
 } from '@shared/types';
+import { isValidChromeExtensionId } from '../browser/native-host-registration';
 import type { PetPosition } from '../windows/pet-window';
 
 export interface CompanionIpcController {
@@ -32,12 +45,31 @@ export interface CompanionIpcController {
   dismissInvitation: () => CompanionAppStateSnapshot;
   acceptInvitation: () => CompanionAppStateSnapshot;
   triggerDemoInvitation: () => CompanionAppStateSnapshot;
-  getActivityData?: () => ActivityDashboardData;
+  getActivityData?: (filters?: ActivityFilterOptions) => ActivityDashboardData;
   pauseTracking?: () => ActivityDashboardData;
   resumeTracking?: () => ActivityDashboardData;
   setTrackingEnabled?: (enabled: boolean) => ActivityDashboardData;
   updateMonitorSettings?: (update: MonitorSettingsUpdate) => ActivityDashboardData;
   openPetContextMenu?: () => void;
+  // Phase 2
+  setBrowserTrackingEnabled?: (enabled: boolean) => ActivityDashboardData;
+  clearBrowserHistory?: () => ActivityDashboardData;
+  setClassification?: (input: ClassificationUpdateInput) => ActivityDashboardData;
+  resetClassification?: (
+    targetType: 'domain' | 'application',
+    targetIdentifier: string
+  ) => ActivityDashboardData;
+  upsertDomainRule?: (rule: DomainRuleInput) => ActivityDashboardData;
+  deleteDomainRule?: (domainPattern: string) => ActivityDashboardData;
+  createGoal?: (input: GoalCreateInput) => ActivityDashboardData;
+  updateGoal?: (input: GoalUpdateInput) => ActivityDashboardData;
+  deleteGoal?: (goalId: string) => ActivityDashboardData;
+  setGoalMappings?: (input: GoalMappingsUpdateInput) => ActivityDashboardData;
+  registerNativeHost?: (extensionId: string) => {
+    ok: boolean;
+    manifestPath: string;
+    message: string;
+  };
 }
 
 export interface RegisterIpcOptions {
@@ -85,6 +117,17 @@ export function registerIpcHandlers(
     IPC_CHANNELS.SET_TRACKING_ENABLED,
     IPC_CHANNELS.UPDATE_MONITOR_SETTINGS,
     IPC_CHANNELS.OPEN_PET_CONTEXT_MENU,
+    IPC_CHANNELS.SET_BROWSER_TRACKING_ENABLED,
+    IPC_CHANNELS.CLEAR_BROWSER_HISTORY,
+    IPC_CHANNELS.SET_CLASSIFICATION,
+    IPC_CHANNELS.RESET_CLASSIFICATION,
+    IPC_CHANNELS.UPSERT_DOMAIN_RULE,
+    IPC_CHANNELS.DELETE_DOMAIN_RULE,
+    IPC_CHANNELS.CREATE_GOAL,
+    IPC_CHANNELS.UPDATE_GOAL,
+    IPC_CHANNELS.DELETE_GOAL,
+    IPC_CHANNELS.SET_GOAL_MAPPINGS,
+    IPC_CHANNELS.REGISTER_NATIVE_HOST,
   ];
 
   for (const channel of channelsToClean) {
@@ -161,12 +204,15 @@ export function registerIpcHandlers(
     return controller.triggerDemoInvitation();
   });
 
-  ipcMainApi.handle(IPC_CHANNELS.GET_ACTIVITY_DATA, (event) => {
+  ipcMainApi.handle(IPC_CHANNELS.GET_ACTIVITY_DATA, (event, filters?: unknown) => {
     assertAuthorizedSender(event, isAllowedSender);
+    if (filters !== undefined && !isValidActivityFilters(filters)) {
+      throw new TypeError('Invalid activity filter options');
+    }
     if (!controller.getActivityData) {
       throw new Error('Activity monitor service unavailable');
     }
-    return controller.getActivityData();
+    return controller.getActivityData(filters);
   });
 
   ipcMainApi.handle(IPC_CHANNELS.PAUSE_TRACKING, (event) => {
@@ -210,5 +256,133 @@ export function registerIpcHandlers(
   ipcMainApi.handle(IPC_CHANNELS.OPEN_PET_CONTEXT_MENU, (event) => {
     assertAuthorizedSender(event, isAllowedSender);
     controller.openPetContextMenu?.();
+  });
+
+  ipcMainApi.handle(
+    IPC_CHANNELS.SET_BROWSER_TRACKING_ENABLED,
+    (event, enabled: unknown) => {
+      assertAuthorizedSender(event, isAllowedSender);
+      if (!isValidBoolean(enabled)) {
+        throw new TypeError('Invalid boolean argument for setBrowserTrackingEnabled');
+      }
+      if (!controller.setBrowserTrackingEnabled) {
+        throw new Error('Activity monitor service unavailable');
+      }
+      return controller.setBrowserTrackingEnabled(enabled);
+    }
+  );
+
+  ipcMainApi.handle(IPC_CHANNELS.CLEAR_BROWSER_HISTORY, (event) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (!controller.clearBrowserHistory) {
+      throw new Error('Activity monitor service unavailable');
+    }
+    return controller.clearBrowserHistory();
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.SET_CLASSIFICATION, (event, input: unknown) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (!isValidClassificationUpdate(input)) {
+      throw new TypeError('Invalid classification update payload');
+    }
+    if (!controller.setClassification) {
+      throw new Error('Activity monitor service unavailable');
+    }
+    return controller.setClassification(input);
+  });
+
+  ipcMainApi.handle(
+    IPC_CHANNELS.RESET_CLASSIFICATION,
+    (event, targetType: unknown, targetIdentifier: unknown) => {
+      assertAuthorizedSender(event, isAllowedSender);
+      if (
+        (targetType !== 'domain' && targetType !== 'application') ||
+        typeof targetIdentifier !== 'string' ||
+        !targetIdentifier.trim()
+      ) {
+        throw new TypeError('Invalid resetClassification arguments');
+      }
+      if (!controller.resetClassification) {
+        throw new Error('Activity monitor service unavailable');
+      }
+      return controller.resetClassification(targetType, targetIdentifier);
+    }
+  );
+
+  ipcMainApi.handle(IPC_CHANNELS.UPSERT_DOMAIN_RULE, (event, rule: unknown) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (!isValidDomainRuleInput(rule)) {
+      throw new TypeError('Invalid domain rule payload');
+    }
+    if (!controller.upsertDomainRule) {
+      throw new Error('Activity monitor service unavailable');
+    }
+    return controller.upsertDomainRule(rule);
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.DELETE_DOMAIN_RULE, (event, pattern: unknown) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (typeof pattern !== 'string' || !pattern.trim()) {
+      throw new TypeError('Invalid domain pattern');
+    }
+    if (!controller.deleteDomainRule) {
+      throw new Error('Activity monitor service unavailable');
+    }
+    return controller.deleteDomainRule(pattern);
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.CREATE_GOAL, (event, input: unknown) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (!isValidGoalCreateInput(input)) {
+      throw new TypeError('Invalid createGoal payload');
+    }
+    if (!controller.createGoal) {
+      throw new Error('Activity monitor service unavailable');
+    }
+    return controller.createGoal(input);
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.UPDATE_GOAL, (event, input: unknown) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (!isValidGoalUpdateInput(input)) {
+      throw new TypeError('Invalid updateGoal payload');
+    }
+    if (!controller.updateGoal) {
+      throw new Error('Activity monitor service unavailable');
+    }
+    return controller.updateGoal(input);
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.DELETE_GOAL, (event, goalId: unknown) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (typeof goalId !== 'string' || !goalId.trim()) {
+      throw new TypeError('Invalid goalId');
+    }
+    if (!controller.deleteGoal) {
+      throw new Error('Activity monitor service unavailable');
+    }
+    return controller.deleteGoal(goalId);
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.SET_GOAL_MAPPINGS, (event, input: unknown) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (!isValidGoalMappingsUpdate(input)) {
+      throw new TypeError('Invalid setGoalMappings payload');
+    }
+    if (!controller.setGoalMappings) {
+      throw new Error('Activity monitor service unavailable');
+    }
+    return controller.setGoalMappings(input);
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.REGISTER_NATIVE_HOST, (event, extensionId: unknown) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (typeof extensionId !== 'string' || !isValidChromeExtensionId(extensionId)) {
+      throw new TypeError('Invalid Chrome Extension ID');
+    }
+    if (!controller.registerNativeHost) {
+      throw new Error('Native host registration unavailable');
+    }
+    return controller.registerNativeHost(extensionId);
   });
 }
