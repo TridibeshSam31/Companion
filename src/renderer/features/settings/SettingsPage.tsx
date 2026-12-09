@@ -1161,7 +1161,9 @@ export const SettingsPage: React.FC = () => {
           <dl className="space-y-2 text-xs text-slate-300">
             <div className="flex justify-between border-b border-white/5 pb-1.5">
               <dt className="text-slate-400">Version</dt>
-              <dd className="font-mono text-white">0.4.0 (Phase 3)</dd>
+              <dd className="font-mono text-white">
+                {releaseMetadata?.version ?? '0.5.0'} (Beta RC)
+              </dd>
             </div>
             <div className="flex justify-between border-b border-white/5 pb-1.5">
               <dt className="text-slate-400">Architecture</dt>
@@ -1187,7 +1189,7 @@ export const SettingsPage: React.FC = () => {
       <Card className="border-orange-500/20">
         <CardHeader
           title="Updates, Onboarding & Sanitized Diagnostics"
-          subtitle={`COMPANION v${releaseMetadata?.version ?? '0.4.0'} — Beta release controls & local log export`}
+          subtitle={`COMPANION v${releaseMetadata?.version ?? '0.5.0'} — Beta release controls & local log export`}
           rightSlot={
             <button
               type="button"

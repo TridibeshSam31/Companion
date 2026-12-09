@@ -54,8 +54,8 @@ describe('Production Build Output & Security Verification', () => {
         permissions: string[];
       };
       expect(extManifest.manifest_version).toBe(3);
-      expect(extManifest.version).toBe('0.4.0');
-      expect(extManifest.version_name).toBe('0.4.0 Beta');
+      expect(extManifest.version).toBe('0.5.0');
+      expect(extManifest.version_name).toBe('0.5.0 RC');
       expect(extManifest.incognito).toBe('not_allowed');
       expect(extManifest.permissions).toEqual(
         expect.arrayContaining(['tabs', 'storage', 'nativeMessaging', 'idle']),

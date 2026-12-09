@@ -32,14 +32,16 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   const [crashOptIn, setCrashOptIn] = useState(initialCrashOptIn);
   const [submitting, setSubmitting] = useState(false);
 
+  const prevOpenRef = React.useRef(false);
+
   useEffect(() => {
-    if (!open) {
-      return;
+    if (open && !prevOpenRef.current) {
+      setStep(1);
+      setTrackingEnabled(initialTrackingEnabled);
+      setBrowserTrackingEnabled(initialBrowserTrackingEnabled);
+      setCrashOptIn(initialCrashOptIn);
     }
-    setStep(1);
-    setTrackingEnabled(initialTrackingEnabled);
-    setBrowserTrackingEnabled(initialBrowserTrackingEnabled);
-    setCrashOptIn(initialCrashOptIn);
+    prevOpenRef.current = open;
   }, [open, initialTrackingEnabled, initialBrowserTrackingEnabled, initialCrashOptIn]);
 
   const handleComplete = async () => {

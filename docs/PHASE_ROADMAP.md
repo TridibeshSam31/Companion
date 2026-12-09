@@ -1,6 +1,6 @@
 # COMPANION — Phase Roadmap
 
-> **Status:** **Phases 0, 1, 2, 3, and 4** are implemented in this repository (Phase 4 Private Beta packaged; pending external code-signing, release artifact upload, and Chrome Web Store submission before wide public release).
+> **Status:** **Phases 0–5** are implemented (`v0.5.0` Internal Beta Release Candidate packaged); external human beta soak, code signing, release hosting, and Chrome Web Store submission remain before public launch.
 
 ---
 
@@ -25,3 +25,10 @@
 - Unsigned Windows x64 NSIS installer (`electron-builder`) with bundled Rust sidecars, SQLite WASM/migrations, unpacked + ZIP Chrome extension (`0.4.0 Beta`), upgrade data continuity (`%APPDATA%\companion`), and clean HKCU uninstaller script (`build/installer.nsh`).
 - Guided First-Run Onboarding wizard (`OnboardingModal`), rotated/scrubbed local crash & diagnostic logging (`DiagnosticsManager`), sanitized JSON export, and single-flight auto-update boundary (`UpdateService` + pre-update SQLite backups).
 - Remaining pre-public-GA external steps: Authenticode code signing, publishing release artifacts for `electron-updater`, and submitting the extension `.zip` to the Chrome Web Store.
+
+---
+
+## Phase 5 — Private Beta Validation & Product Hardening (COMPLETED — `v0.5.0` RC)
+- Tracking accuracy fixes: hidden top-level window for `WM_POWERBROADCAST` delivery (`windows_events.rs`), Modern Standby S0ix wall-clock sleep recovery (`monitor.rs`), Electron `powerMonitor` defense-in-depth, parent-browser + child-domain Goal double-counting elimination, and child browser crash recovery.
+- Resource optimization & stability: removed 60fps DWM GPU compositing on passively `idle`/`sleeping` transparent Pet SVGs, paused hidden Dashboard 5s SQLite polling, skipped eager Kokoro warm-up when voice is muted/disabled, fixed packaged `isDev` flag, and bounded `CatDialogueManager` ID sets.
+- UX & AI hardening: Onboarding wizard step-reset race guard, packaged Settings extension wording, AI validator `hours`/`hrs` check, and complete Phase 5 validation/backlog/feedback documentation.
