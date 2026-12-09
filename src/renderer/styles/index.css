@@ -1,0 +1,147 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #0b0c10;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #272c3a;
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #3b4256;
+  }
+}
+
+/* Custom Orange Cat Pet Animations */
+@keyframes cat-breathe {
+  0%,
+  100% {
+    transform: translateY(0px) scaleY(1);
+  }
+  50% {
+    transform: translateY(-2px) scaleY(1.025);
+  }
+}
+
+@keyframes cat-happy-bounce {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1);
+  }
+  35% {
+    transform: translateY(-6px) scale(1.03);
+  }
+  65% {
+    transform: translateY(-2px) scale(0.99);
+  }
+}
+
+@keyframes cat-curious-tilt {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  40%,
+  70% {
+    transform: rotate(-7deg) translateY(-1px);
+  }
+}
+
+@keyframes cat-tail-sway {
+  0%,
+  100% {
+    transform: rotate(-6deg);
+  }
+  50% {
+    transform: rotate(10deg);
+  }
+}
+
+@keyframes cat-blink {
+  0%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  96% {
+    transform: scaleY(0.08);
+  }
+}
+
+@keyframes cat-ear-twitch {
+  0%,
+  84%,
+  100% {
+    transform: rotate(0deg);
+  }
+  88% {
+    transform: rotate(-8deg);
+  }
+  92% {
+    transform: rotate(3deg);
+  }
+}
+
+@keyframes cat-zzz-float {
+  0% {
+    opacity: 0;
+    transform: translate(0px, 6px) scale(0.8);
+  }
+  30% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(8px, -14px) scale(1.1);
+  }
+}
+
+.animate-cat-breathe {
+  animation: cat-breathe 3.6s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+
+.animate-cat-happy {
+  animation: cat-happy-bounce 1.2s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+
+.animate-cat-curious {
+  animation: cat-curious-tilt 2.4s ease-in-out infinite;
+  transform-origin: 64px 58px;
+}
+
+.animate-cat-tail {
+  animation: cat-tail-sway 2.8s ease-in-out infinite;
+  transform-origin: 86px 96px;
+}
+
+.animate-cat-blink {
+  animation: cat-blink 4.5s ease-in-out infinite;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+
+.animate-cat-ear {
+  animation: cat-ear-twitch 5.5s ease-in-out infinite;
+  transform-origin: 42px 34px;
+}
+
+.animate-cat-zzz {
+  animation: cat-zzz-float 2.6s ease-out infinite;
+}
