@@ -4,9 +4,9 @@ import react from '@vitejs/plugin-react';
 
 function cspPlugin(): Plugin {
   const prodCsp =
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self';";
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self';";
   const devCsp =
-    "default-src 'self'; script-src 'self' 'unsafe-inline' http://localhost:5173; style-src 'self' 'unsafe-inline'; img-src 'self' data: http://localhost:5173; font-src 'self' data: http://localhost:5173; connect-src 'self' http://localhost:5173 ws://localhost:5173; object-src 'none'; base-uri 'self';";
+    "default-src 'self'; script-src 'self' 'unsafe-inline' http://localhost:5173; style-src 'self' 'unsafe-inline'; img-src 'self' data: http://localhost:5173; media-src 'self' data: http://localhost:5173; font-src 'self' data: http://localhost:5173; connect-src 'self' http://localhost:5173 ws://localhost:5173; object-src 'none'; base-uri 'self';";
 
   return {
     name: 'companion-csp-meta',
@@ -34,6 +34,7 @@ export default defineConfig({
       input: {
         dashboard: resolve(__dirname, 'src/renderer/index.html'),
         pet: resolve(__dirname, 'src/renderer/pet.html'),
+        bubble: resolve(__dirname, 'src/renderer/bubble.html'),
       },
     },
   },

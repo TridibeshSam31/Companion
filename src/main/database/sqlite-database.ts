@@ -1130,6 +1130,15 @@ export class CompanionSqliteDatabase {
       pet_y: number | null;
       review_time_local?: string;
       last_dismissed_review_date?: string | null;
+      cat_voice_enabled?: number;
+      sound_effects_enabled?: number;
+      voice_volume?: number;
+      sound_effects_volume?: number;
+      mute_all?: number;
+      notification_duration_seconds?: number;
+      quiet_hours_enabled?: number;
+      quiet_hours_start?: string;
+      quiet_hours_end?: string;
       created_at: string;
       updated_at: string;
     }>('SELECT * FROM user_settings WHERE id = 1');
@@ -1150,6 +1159,15 @@ export class CompanionSqliteDatabase {
       petY: row.pet_y,
       reviewTimeLocal: row.review_time_local ?? '22:00',
       lastDismissedReviewDate: row.last_dismissed_review_date ?? null,
+      catVoiceEnabled: (row.cat_voice_enabled ?? 1) === 1,
+      soundEffectsEnabled: (row.sound_effects_enabled ?? 1) === 1,
+      voiceVolume: Number(row.voice_volume ?? 0.7),
+      soundEffectsVolume: Number(row.sound_effects_volume ?? 0.6),
+      muteAll: (row.mute_all ?? 0) === 1,
+      notificationDurationSeconds: Number(row.notification_duration_seconds ?? 15),
+      quietHoursEnabled: (row.quiet_hours_enabled ?? 0) === 1,
+      quietHoursStart: row.quiet_hours_start ?? '23:00',
+      quietHoursEnd: row.quiet_hours_end ?? '07:00',
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -1168,6 +1186,15 @@ export class CompanionSqliteDatabase {
         | 'petY'
         | 'reviewTimeLocal'
         | 'lastDismissedReviewDate'
+        | 'catVoiceEnabled'
+        | 'soundEffectsEnabled'
+        | 'voiceVolume'
+        | 'soundEffectsVolume'
+        | 'muteAll'
+        | 'notificationDurationSeconds'
+        | 'quietHoursEnabled'
+        | 'quietHoursStart'
+        | 'quietHoursEnd'
       >
     >
   ): PersistedUserSettings {
@@ -1189,6 +1216,15 @@ export class CompanionSqliteDatabase {
            pet_y = ?,
            review_time_local = ?,
            last_dismissed_review_date = ?,
+           cat_voice_enabled = ?,
+           sound_effects_enabled = ?,
+           voice_volume = ?,
+           sound_effects_volume = ?,
+           mute_all = ?,
+           notification_duration_seconds = ?,
+           quiet_hours_enabled = ?,
+           quiet_hours_start = ?,
+           quiet_hours_end = ?,
            updated_at = ?
        WHERE id = 1`,
       [
@@ -1201,6 +1237,15 @@ export class CompanionSqliteDatabase {
         next.petY,
         next.reviewTimeLocal,
         next.lastDismissedReviewDate,
+        (next.catVoiceEnabled ?? true) ? 1 : 0,
+        (next.soundEffectsEnabled ?? true) ? 1 : 0,
+        next.voiceVolume ?? 0.7,
+        next.soundEffectsVolume ?? 0.6,
+        (next.muteAll ?? false) ? 1 : 0,
+        next.notificationDurationSeconds ?? 15,
+        (next.quietHoursEnabled ?? false) ? 1 : 0,
+        next.quietHoursStart ?? '23:00',
+        next.quietHoursEnd ?? '07:00',
         next.updatedAt,
       ]
     );

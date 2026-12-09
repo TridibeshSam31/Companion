@@ -23,3 +23,16 @@ npm start                     # Full production build & launch COMPANION
   - All 6 pet states (including `celebrating`), `Daily Review` rendering & recommendation status feedback, `Insights` multi-day/weekly rendering, and `Settings` review schedule + AI opt-in consent controls.
 - **Real Windows Binaries ([windows-native-host-integration.test.ts](file:///c:/Users/Tridibesh%20Samantroy/OneDrive/Desktop/w/tests/main/windows-native-host-integration.test.ts)):**
   - Spawns real `companion-activity-monitor.exe` and `companion-native-host.exe` (`OverlappedPipe`) against `BrowserPipeServer` + SQLite.
+- **Cat Companion Interaction, Bubble Geometry, Sound & Deduplication ([cat-notification-and-sound.test.ts](file:///c:/Users/Tridibesh%20Samantroy/OneDrive/Desktop/w/tests/main/cat-notification-and-sound.test.ts), [cat-interaction-ui.test.tsx](file:///c:/Users/Tridibesh%20Samantroy/OneDrive/Desktop/w/tests/renderer/cat-interaction-ui.test.tsx)):**
+  - Persistent `cat_notifications` deduplication across app restart, `Later` dismissal without disabling tracking or future review dates, SQLite v4 `Cat & Sounds` persistence, quiet-hours wraparound, multi-monitor / edge-clamped `computeBubbleBounds`, `SoundService` mute-all / independent volumes / non-overlapping voice cancellation, 10-state `resolveCatAnimationState`, `OrangeCatSvg` talking mouth + gaze shift, and `CatSpeechBubble` actions without drag bubbling.
+
+## 3. Audio Asset Licensing & Provenance
+All sound effect files in `src/renderer/assets/sounds/` (`chime.wav`, `button.wav`, `celebrate.wav`, `soft.wav`) are **original procedural PCM WAV assets synthesized in-repository by [`scripts/generate-sounds.mjs`](file:///c:/Users/Tridibesh%20Samantroy/OneDrive/Desktop/w/scripts/generate-sounds.mjs)** and released under **CC0 1.0 Universal (Public Domain)** with zero third-party or copyrighted samples.
+
+## 4. Manual Windows Verification Checklist
+1. Launch `npm start` on Windows 10/11 and confirm the transparent floating orange Cat renders above normal windows without a taskbar entry.
+2. Open **Settings → Cat & Sounds** and click **Preview Cat bubble** (or wait for the configured Daily Review time): verify Dashboard does **not** auto-focus when the review triggers, the Cat shows an attention (`noticing`) reaction toward the bubble, plays the chime and offline voice without overlapping, and returns cleanly to `idle`.
+3. Drag the floating Cat near the left, right, top, and bottom monitor edges (and across a secondary DPI-scaled monitor if present) and verify the attached bubble stays unobstructed inside the work area.
+4. Click **Later** on the bubble: verify the bubble dismisses cleanly, stays dismissed after restarting the app, and does not trigger unintended Cat dragging.
+5. Trigger another notification and click **Show my activity**: verify the Dashboard opens/focuses directly to **Daily Review**.
+6. Test **Mute all audio**, independent **Voice volume** / **Sound effects volume** sliders, **Quiet hours**, and **Test voice** / **Test notification sound**.

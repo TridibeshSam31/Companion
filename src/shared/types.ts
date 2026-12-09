@@ -150,7 +150,31 @@ export interface CategoryBreakdownTotals {
   unknown: number;
 }
 
-export interface PersistedUserSettings {
+export interface CatSoundSettings {
+  catVoiceEnabled: boolean;
+  soundEffectsEnabled: boolean;
+  voiceVolume: number;
+  soundEffectsVolume: number;
+  muteAll: boolean;
+  notificationDurationSeconds: number;
+  quietHoursEnabled: boolean;
+  quietHoursStart: string;
+  quietHoursEnd: string;
+}
+
+export const DEFAULT_CAT_SOUND_SETTINGS: CatSoundSettings = {
+  catVoiceEnabled: true,
+  soundEffectsEnabled: true,
+  voiceVolume: 0.7,
+  soundEffectsVolume: 0.6,
+  muteAll: false,
+  notificationDurationSeconds: 15,
+  quietHoursEnabled: false,
+  quietHoursStart: '23:00',
+  quietHoursEnd: '07:00',
+};
+
+export interface PersistedUserSettings extends Partial<CatSoundSettings> {
   id: number;
   trackingEnabled: boolean;
   browserTrackingEnabled: boolean;
@@ -544,13 +568,77 @@ export interface InsightsTrendFilter {
   endDate?: string;
 }
 
+export type CatAnimationState =
+  | 'idle'
+  | 'noticing'
+  | 'greeting'
+  | 'talking'
+  | 'curious'
+  | 'happy'
+  | 'celebrating'
+  | 'sleeping'
+  | 'concerned'
+  | 'notification';
+
+export type CatBubbleSide = 'left' | 'right' | 'top';
+
+export type CatNotificationType =
+  | 'daily_review'
+  | 'goal_completed'
+  | 'milestone'
+  | 'activity_insight'
+  | 'tracking_paused'
+  | 'weekly_review';
+
+export type CatSoundEffect =
+  | 'notification_chime'
+  | 'button_click'
+  | 'celebration'
+  | 'soft_idle'
+  | 'none';
+
+export interface CatNotificationAction {
+  id: string;
+  label: string;
+  kind: 'primary' | 'secondary' | 'dismiss';
+  targetSection?: NavSection;
+}
+
+export interface CatNotification {
+  id: string;
+  dedupeKey: string;
+  type: CatNotificationType;
+  title: string;
+  message: string;
+  priority: 'low' | 'normal' | 'high';
+  createdAt: string;
+  expiresAt: string | null;
+  actions: CatNotificationAction[];
+  voiceText: string | null;
+  soundEffect: CatSoundEffect;
+  dismissedAt: string | null;
+  soundPlayedAt?: string | null;
+}
+
+export interface CatAudioCommand {
+  command: 'play_notification' | 'play_sfx' | 'speak_text' | 'stop';
+  notificationId?: string;
+  soundEffect?: CatSoundEffect;
+  voiceText?: string;
+}
+
 export interface CompanionAppStateSnapshot {
   petVisible: boolean;
   petMood: PetMood;
+  catAnimationState?: CatAnimationState;
   petMessage?: string | null;
   invitationDismissed: boolean;
   pendingReviewDate?: string | null;
   dailyReviewAvailable?: boolean;
+  activeNotification?: CatNotification | null;
+  bubbleSide?: CatBubbleSide;
+  soundSettings?: CatSoundSettings;
+  suppressLoudAudio?: boolean;
   activeSection: NavSection;
   monitoringStatus: MonitoringStatus;
   trackingEnabled: boolean;

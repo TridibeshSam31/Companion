@@ -161,6 +161,51 @@
   animation: cat-zzz-float 2.6s ease-out infinite;
 }
 
+@keyframes cat-notice-lift {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1);
+  }
+  40% {
+    transform: translateY(-4px) scale(1.03);
+  }
+}
+
+@keyframes cat-talk-mouth {
+  0%,
+  100% {
+    transform: scaleY(0.45);
+  }
+  50% {
+    transform: scaleY(1.2);
+  }
+}
+
+@keyframes bubble-scale-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.92) translateY(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0px);
+  }
+}
+
+.animate-cat-notice {
+  animation: cat-notice-lift 0.45s ease-out 1;
+  transform-origin: center bottom;
+}
+
+.animate-cat-talk-mouth {
+  animation: cat-talk-mouth 0.24s ease-in-out infinite;
+  transform-origin: 64px 59px;
+}
+
+.animate-bubble-in {
+  animation: bubble-scale-in 0.22s ease-out 1;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-cat-breathe,
   .animate-cat-happy,
@@ -169,7 +214,10 @@
   .animate-cat-tail-happy,
   .animate-cat-blink,
   .animate-cat-ear,
-  .animate-cat-zzz {
+  .animate-cat-zzz,
+  .animate-cat-notice,
+  .animate-cat-talk-mouth,
+  .animate-bubble-in {
     animation: none !important;
   }
 }

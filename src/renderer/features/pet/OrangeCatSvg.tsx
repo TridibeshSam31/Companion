@@ -1,8 +1,10 @@
 import React, { useId } from 'react';
-import type { PetMood } from '@shared/types';
+import type { CatAnimationState, CatBubbleSide, PetMood } from '@shared/types';
 
 export interface OrangeCatSvgProps {
   mood?: PetMood;
+  animationState?: CatAnimationState;
+  lookDirection?: CatBubbleSide | null;
   size?: number;
   hovered?: boolean;
   className?: string;
@@ -10,10 +12,14 @@ export interface OrangeCatSvgProps {
 
 export const OrangeCatSvg: React.FC<OrangeCatSvgProps> = ({
   mood = 'resting',
+  animationState,
+  lookDirection = null,
   size = 128,
   hovered = false,
   className = '',
 }) => {
+  const effectiveState: CatAnimationState =
+    animationState ?? (mood === 'resting' ? 'idle' : mood);
   const uid = useId().replace(/:/g, '');
   const glowId = `catGlow-${uid}`;
   const coatId = `catCoat-${uid}`;
@@ -21,23 +27,44 @@ export const OrangeCatSvg: React.FC<OrangeCatSvgProps> = ({
   const bellyId = `catBelly-${uid}`;
 
   const bodyAnimClass =
-    mood === 'happy' || mood === 'celebrating'
-      ? 'animate-cat-happy'
-      : 'animate-cat-breathe';
+    effectiveState === 'noticing'
+      ? 'animate-cat-notice'
+      : effectiveState === 'happy' ||
+          effectiveState === 'celebrating' ||
+          effectiveState === 'greeting'
+        ? 'animate-cat-happy'
+        : 'animate-cat-breathe';
 
   const headAnimClass =
-    mood === 'curious'
+    effectiveState === 'curious' || effectiveState === 'notification'
       ? 'animate-cat-curious'
-      : hovered
+      : effectiveState === 'talking' || hovered
         ? '-translate-y-0.5 transition-transform duration-200'
         : 'transition-transform duration-200';
 
   const tailAnimClass =
-    mood === 'happy' || mood === 'celebrating'
+    effectiveState === 'happy' ||
+    effectiveState === 'celebrating' ||
+    effectiveState === 'greeting'
       ? 'animate-cat-tail-happy'
-      : mood === 'sleeping'
+      : effectiveState === 'sleeping'
         ? ''
         : 'animate-cat-tail';
+
+  const shouldLookTowardBubble =
+    Boolean(lookDirection) &&
+    (effectiveState === 'notification' ||
+      effectiveState === 'noticing' ||
+      effectiveState === 'talking');
+  const pupilShiftX = shouldLookTowardBubble
+    ? lookDirection === 'left'
+      ? -2.0
+      : lookDirection === 'right'
+        ? 2.0
+        : 0
+    : 0;
+  const pupilShiftY =
+    shouldLookTowardBubble && lookDirection === 'top' ? -1.6 : 0;
 
   return (
     <svg
@@ -245,26 +272,56 @@ export const OrangeCatSvg: React.FC<OrangeCatSvgProps> = ({
             </g>
           )}
 
-          {(mood === 'resting' || mood === 'curious' || mood === 'concerned') && (
+          {(effectiveState === 'idle' ||
+            effectiveState === 'curious' ||
+            effectiveState === 'concerned' ||
+            effectiveState === 'noticing' ||
+            effectiveState === 'notification' ||
+            effectiveState === 'talking' ||
+            effectiveState === 'greeting') && (
             <g className="animate-cat-blink">
               <ellipse
-                cx="50.5"
-                cy="46.5"
-                rx={mood === 'curious' ? 4.9 : 4.2}
-                ry={mood === 'curious' ? 5.3 : 4.6}
+                cx={50.5 + pupilShiftX}
+                cy={46.5 + pupilShiftY}
+                rx={
+                  effectiveState === 'curious' ||
+                  effectiveState === 'notification' ||
+                  effectiveState === 'noticing'
+                    ? 4.9
+                    : 4.2
+                }
+                ry={
+                  effectiveState === 'curious' ||
+                  effectiveState === 'notification' ||
+                  effectiveState === 'noticing'
+                    ? 5.3
+                    : 4.6
+                }
                 fill="#111319"
               />
               <ellipse
-                cx="77.5"
-                cy="46.5"
-                rx={mood === 'curious' ? 4.9 : 4.2}
-                ry={mood === 'curious' ? 5.3 : 4.6}
+                cx={77.5 + pupilShiftX}
+                cy={46.5 + pupilShiftY}
+                rx={
+                  effectiveState === 'curious' ||
+                  effectiveState === 'notification' ||
+                  effectiveState === 'noticing'
+                    ? 4.9
+                    : 4.2
+                }
+                ry={
+                  effectiveState === 'curious' ||
+                  effectiveState === 'notification' ||
+                  effectiveState === 'noticing'
+                    ? 5.3
+                    : 4.6
+                }
                 fill="#111319"
               />
-              <circle cx="49" cy="44.8" r="1.6" fill="#ffffff" />
-              <circle cx="76" cy="44.8" r="1.6" fill="#ffffff" />
-              <circle cx="52" cy="48.3" r="0.75" fill="#fed7aa" />
-              <circle cx="79" cy="48.3" r="0.75" fill="#fed7aa" />
+              <circle cx={49 + pupilShiftX} cy={44.8 + pupilShiftY} r="1.6" fill="#ffffff" />
+              <circle cx={76 + pupilShiftX} cy={44.8 + pupilShiftY} r="1.6" fill="#ffffff" />
+              <circle cx={52 + pupilShiftX} cy={48.3 + pupilShiftY} r="0.75" fill="#fed7aa" />
+              <circle cx={79 + pupilShiftX} cy={48.3 + pupilShiftY} r="0.75" fill="#fed7aa" />
             </g>
           )}
 
@@ -286,9 +343,20 @@ export const OrangeCatSvg: React.FC<OrangeCatSvgProps> = ({
             </g>
           )}
 
-          {/* Pink nose & gentle mouth */}
+          {/* Pink nose & gentle / talking mouth */}
           <path d="M61.5 53.5H66.5L64 56.5Z" fill="#fb7185" />
-          {mood === 'concerned' ? (
+          {effectiveState === 'talking' ? (
+            <ellipse
+              cx="64"
+              cy="59.6"
+              rx="4.2"
+              ry="3.1"
+              fill="#9a3412"
+              stroke="#7c2d12"
+              strokeWidth="1.2"
+              className="animate-cat-talk-mouth"
+            />
+          ) : mood === 'concerned' ? (
             <path
               d="M60 59.5C62 58 66 58 68 59.5"
               stroke="#7c2d12"

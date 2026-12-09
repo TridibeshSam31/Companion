@@ -6,24 +6,30 @@ import React, {
   useMemo,
   useState,
 } from 'react';
-import type {
-  ActivityCategory,
-  ActivityDashboardData,
-  ActivityFilterOptions,
-  AiSettings,
-  AiSettingsUpdateInput,
-  CompanionAppStateSnapshot,
-  DailyReport,
-  DemoSettings,
-  InsightsTrendFilter,
-  NavSection,
-  NotificationInvitationState,
-  PersistedGoalItem,
-  PetMood,
-  RecommendationStatus,
-  WeeklyReport,
+import {
+  DEFAULT_CAT_SOUND_SETTINGS,
+  type ActivityCategory,
+  type ActivityDashboardData,
+  type ActivityFilterOptions,
+  type AiSettings,
+  type AiSettingsUpdateInput,
+  type CatNotification,
+  type CatNotificationType,
+  type CatSoundEffect,
+  type CatSoundSettings,
+  type CompanionAppStateSnapshot,
+  type DailyReport,
+  type DemoSettings,
+  type InsightsTrendFilter,
+  type NavSection,
+  type NotificationInvitationState,
+  type PersistedGoalItem,
+  type PetMood,
+  type RecommendationStatus,
+  type WeeklyReport,
 } from '@shared/types';
 import type {
+  CatSoundSettingsUpdate,
   ClassificationUpdateInput,
   DomainRuleInput,
   GoalCreateInput,
@@ -87,6 +93,7 @@ function createEmptyActivityData(
       petY: null,
       reviewTimeLocal: '22:00',
       lastDismissedReviewDate: null,
+      ...DEFAULT_CAT_SOUND_SETTINGS,
       createdAt: nowIso,
       updatedAt: nowIso,
     },
@@ -159,6 +166,18 @@ export interface CompanionContextValue {
   clearAiApiKey: () => Promise<void>;
   deleteAiReports: () => Promise<number>;
   updateReviewTime: (reviewTimeLocal: string) => Promise<void>;
+  // Cat notification & sound controls
+  catSoundSettings: CatSoundSettings;
+  activeNotification: CatNotification | null;
+  updateCatSoundSettings: (updates: CatSoundSettingsUpdate) => Promise<void>;
+  testCatVoice: (text?: string) => Promise<void>;
+  testNotificationSound: (effect?: CatSoundEffect) => Promise<void>;
+  triggerCatNotification: (
+    type: CatNotificationType,
+    reportDate?: string
+  ) => Promise<void>;
+  dismissCatNotification: (notificationId: string) => Promise<void>;
+  actOnNotification: (notificationId: string, actionId: string) => Promise<void>;
 }
 
 const CompanionStateContext = createContext<CompanionContextValue | null>(null);
@@ -179,6 +198,9 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
   const [petMood, setPetMoodState] = useState<PetMood>('resting');
   const [petMessage, setPetMessage] = useState<string | null>(null);
   const [pendingReviewDate, setPendingReviewDate] = useState<string | null>(null);
+  const [activeNotification, setActiveNotification] = useState<CatNotification | null>(null);
+  const [snapshotSoundSettings, setSnapshotSoundSettings] =
+    useState<CatSoundSettings | null>(null);
   const [dailyReports, setDailyReports] = useState<DailyReport[]>([]);
   const [currentDailyReport, setCurrentDailyReport] = useState<DailyReport | null>(null);
   const [weeklyReports, setWeeklyReports] = useState<WeeklyReport[]>([]);
@@ -209,6 +231,10 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
     setPetMoodState(snapshot.petMood);
     setPetMessage(snapshot.petMessage ?? null);
     setPendingReviewDate(snapshot.pendingReviewDate ?? null);
+    setActiveNotification(snapshot.activeNotification ?? null);
+    if (snapshot.soundSettings) {
+      setSnapshotSoundSettings(snapshot.soundSettings);
+    }
     setInvitation((prev) => ({
       ...prev,
       dismissedForSession: snapshot.invitationDismissed,
@@ -818,6 +844,109 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
     setActivityData(next);
   }, []);
 
+  const catSoundSettings = useMemo<CatSoundSettings>(() => {
+    const s = activityData.settings;
+    return {
+      catVoiceEnabled:
+        s.catVoiceEnabled ??
+        snapshotSoundSettings?.catVoiceEnabled ??
+        DEFAULT_CAT_SOUND_SETTINGS.catVoiceEnabled,
+      soundEffectsEnabled:
+        s.soundEffectsEnabled ??
+        snapshotSoundSettings?.soundEffectsEnabled ??
+        DEFAULT_CAT_SOUND_SETTINGS.soundEffectsEnabled,
+      voiceVolume:
+        s.voiceVolume ??
+        snapshotSoundSettings?.voiceVolume ??
+        DEFAULT_CAT_SOUND_SETTINGS.voiceVolume,
+      soundEffectsVolume:
+        s.soundEffectsVolume ??
+        snapshotSoundSettings?.soundEffectsVolume ??
+        DEFAULT_CAT_SOUND_SETTINGS.soundEffectsVolume,
+      muteAll:
+        s.muteAll ??
+        snapshotSoundSettings?.muteAll ??
+        DEFAULT_CAT_SOUND_SETTINGS.muteAll,
+      notificationDurationSeconds:
+        s.notificationDurationSeconds ??
+        snapshotSoundSettings?.notificationDurationSeconds ??
+        DEFAULT_CAT_SOUND_SETTINGS.notificationDurationSeconds,
+      quietHoursEnabled:
+        s.quietHoursEnabled ??
+        snapshotSoundSettings?.quietHoursEnabled ??
+        DEFAULT_CAT_SOUND_SETTINGS.quietHoursEnabled,
+      quietHoursStart:
+        s.quietHoursStart ??
+        snapshotSoundSettings?.quietHoursStart ??
+        DEFAULT_CAT_SOUND_SETTINGS.quietHoursStart,
+      quietHoursEnd:
+        s.quietHoursEnd ??
+        snapshotSoundSettings?.quietHoursEnd ??
+        DEFAULT_CAT_SOUND_SETTINGS.quietHoursEnd,
+    };
+  }, [activityData.settings, snapshotSoundSettings]);
+
+  const updateCatSoundSettings = useCallback(
+    async (updates: CatSoundSettingsUpdate) => {
+      const api = window.companionApi;
+      setSnapshotSoundSettings((prev) => ({
+        ...(prev ?? DEFAULT_CAT_SOUND_SETTINGS),
+        ...updates,
+      }));
+      setActivityData((prev) => ({
+        ...prev,
+        settings: {
+          ...prev.settings,
+          ...updates,
+        },
+      }));
+      if (!api?.updateCatSoundSettings) return;
+      const next = await api.updateCatSoundSettings(updates);
+      setActivityData(next);
+    },
+    []
+  );
+
+  const testCatVoice = useCallback(async (text?: string) => {
+    await window.companionApi?.testCatVoice?.(text);
+  }, []);
+
+  const testNotificationSound = useCallback(async (effect?: CatSoundEffect) => {
+    await window.companionApi?.testNotificationSound?.(effect);
+  }, []);
+
+  const triggerCatNotification = useCallback(
+    async (type: CatNotificationType, reportDate?: string) => {
+      const notif = await window.companionApi?.triggerCatNotification?.(type, reportDate);
+      if (notif) {
+        setActiveNotification(notif);
+      }
+    },
+    []
+  );
+
+  const dismissCatNotification = useCallback(async (notificationId: string) => {
+    setActiveNotification((prev) => (prev?.id === notificationId ? null : prev));
+    const snapshot = await window.companionApi?.dismissCatNotification?.(notificationId);
+    if (snapshot) {
+      applyElectronSnapshot(snapshot);
+    }
+  }, [applyElectronSnapshot]);
+
+  const actOnNotification = useCallback(
+    async (notificationId: string, actionId: string) => {
+      setActiveNotification((prev) => (prev?.id === notificationId ? null : prev));
+      const snapshot = await window.companionApi?.actOnNotification?.(
+        notificationId,
+        actionId
+      );
+      if (snapshot) {
+        applyElectronSnapshot(snapshot);
+      }
+    },
+    [applyElectronSnapshot]
+  );
+
   const value = useMemo<CompanionContextValue>(
     () => ({
       activeSection,
@@ -871,6 +1000,14 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       clearAiApiKey,
       deleteAiReports,
       updateReviewTime,
+      catSoundSettings,
+      activeNotification,
+      updateCatSoundSettings,
+      testCatVoice,
+      testNotificationSound,
+      triggerCatNotification,
+      dismissCatNotification,
+      actOnNotification,
     }),
     [
       activeSection,
@@ -923,6 +1060,14 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       clearAiApiKey,
       deleteAiReports,
       updateReviewTime,
+      catSoundSettings,
+      activeNotification,
+      updateCatSoundSettings,
+      testCatVoice,
+      testNotificationSound,
+      triggerCatNotification,
+      dismissCatNotification,
+      actOnNotification,
     ]
   );
 

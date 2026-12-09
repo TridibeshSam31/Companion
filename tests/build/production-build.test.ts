@@ -29,6 +29,7 @@ describe('Production Build Output & Security Verification', () => {
       const preloadOut = resolve(rootDir, 'dist/preload/index.js');
       const dashboardHtmlPath = resolve(rootDir, 'dist/renderer/index.html');
       const petHtmlPath = resolve(rootDir, 'dist/renderer/pet.html');
+      const bubbleHtmlPath = resolve(rootDir, 'dist/renderer/bubble.html');
       const extManifestPath = resolve(rootDir, 'extension/dist/manifest.json');
       const extBgPath = resolve(rootDir, 'extension/dist/background.js');
       const extPopupPath = resolve(rootDir, 'extension/dist/popup.js');
@@ -39,6 +40,7 @@ describe('Production Build Output & Security Verification', () => {
       expect(existsSync(preloadOut)).toBe(true);
       expect(existsSync(dashboardHtmlPath)).toBe(true);
       expect(existsSync(petHtmlPath)).toBe(true);
+      expect(existsSync(bubbleHtmlPath)).toBe(true);
       expect(existsSync(extManifestPath)).toBe(true);
       expect(existsSync(extBgPath)).toBe(true);
       expect(existsSync(extPopupPath)).toBe(true);
@@ -62,15 +64,18 @@ describe('Production Build Output & Security Verification', () => {
 
       const dashboardHtml = readFileSync(dashboardHtmlPath, 'utf-8');
       const petHtml = readFileSync(petHtmlPath, 'utf-8');
+      const bubbleHtml = readFileSync(bubbleHtmlPath, 'utf-8');
 
-      for (const html of [dashboardHtml, petHtml]) {
+      for (const html of [dashboardHtml, petHtml, bubbleHtml]) {
         expect(html).not.toContain('__COMPANION_CSP__');
         expect(html).toContain("script-src 'self';");
+        expect(html).toContain("media-src 'self' data:;");
         expect(html).not.toContain("script-src 'self' 'unsafe-inline'");
         expect(html).not.toContain('localhost:5173');
       }
 
       expect(petHtml).toContain('background: transparent !important');
+      expect(bubbleHtml).toContain('background: transparent !important');
     },
     30000
   );

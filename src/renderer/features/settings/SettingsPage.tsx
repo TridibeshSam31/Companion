@@ -12,6 +12,8 @@ import {
   Sliders,
   Sparkles,
   Trash2,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import type { AiProviderKind } from '@shared/types';
 import { useCompanionState } from '@renderer/app/CompanionStateContext';
@@ -86,6 +88,11 @@ export const SettingsPage: React.FC = () => {
     clearAiApiKey,
     deleteAiReports,
     updateReviewTime,
+    catSoundSettings,
+    updateCatSoundSettings,
+    testCatVoice,
+    testNotificationSound,
+    triggerCatNotification,
   } = useCompanionState();
 
   const [extensionIdInput, setExtensionIdInput] = useState('');
@@ -272,6 +279,219 @@ export const SettingsPage: React.FC = () => {
           </div>
         </Card>
       </div>
+
+      {/* Cat & Sounds */}
+      <Card className="border-orange-500/20">
+        <CardHeader
+          title="Cat & Sounds"
+          subtitle="Offline companion voice narration, cozy sound effects, bubble timing, and quiet hours"
+          rightSlot={
+            catSoundSettings.muteAll ? (
+              <VolumeX className="h-4 w-4 text-rose-400" />
+            ) : (
+              <Volume2 className="h-4 w-4 text-orange-400" />
+            )
+          }
+        />
+        <div className="space-y-4">
+          <div className="grid gap-3 md:grid-cols-3">
+            <ToggleRow
+              id="setting-cat-voice"
+              label="Enable Cat voice"
+              description="Friendly offline narration when the Cat speaks notifications."
+              checked={catSoundSettings.catVoiceEnabled}
+              onChange={(checked) =>
+                void updateCatSoundSettings({ catVoiceEnabled: checked })
+              }
+              badgeText="OFFLINE"
+            />
+            <ToggleRow
+              id="setting-sound-effects"
+              label="Enable sound effects"
+              description="Warm chimes, button clicks, celebration, and soft idle sounds."
+              checked={catSoundSettings.soundEffectsEnabled}
+              onChange={(checked) =>
+                void updateCatSoundSettings({ soundEffectsEnabled: checked })
+              }
+              badgeText="LOCAL"
+            />
+            <ToggleRow
+              id="setting-mute-all"
+              label="Mute all audio"
+              description="Silences both Cat voice and sound effects while keeping bubbles visible."
+              checked={catSoundSettings.muteAll}
+              onChange={(checked) => void updateCatSoundSettings({ muteAll: checked })}
+              badgeText={catSoundSettings.muteAll ? 'MUTED' : undefined}
+            />
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-2">
+            <div className="rounded-xl border border-white/5 bg-surface-950/60 p-3.5">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-200">
+                <label htmlFor="setting-voice-volume">Voice volume</label>
+                <span className="font-mono text-orange-300">
+                  {Math.round(catSoundSettings.voiceVolume * 100)}%
+                </span>
+              </div>
+              <input
+                id="setting-voice-volume"
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={catSoundSettings.voiceVolume}
+                onChange={(e) =>
+                  void updateCatSoundSettings({ voiceVolume: Number(e.target.value) })
+                }
+                className="mt-2.5 h-1.5 w-full cursor-pointer accent-orange-500"
+              />
+            </div>
+
+            <div className="rounded-xl border border-white/5 bg-surface-950/60 p-3.5">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-200">
+                <label htmlFor="setting-sfx-volume">Sound effects volume</label>
+                <span className="font-mono text-orange-300">
+                  {Math.round(catSoundSettings.soundEffectsVolume * 100)}%
+                </span>
+              </div>
+              <input
+                id="setting-sfx-volume"
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={catSoundSettings.soundEffectsVolume}
+                onChange={(e) =>
+                  void updateCatSoundSettings({
+                    soundEffectsVolume: Number(e.target.value),
+                  })
+                }
+                className="mt-2.5 h-1.5 w-full cursor-pointer accent-orange-500"
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-2">
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-white/5 bg-surface-950/60 p-3.5">
+              <div>
+                <label
+                  htmlFor="setting-notification-duration"
+                  className="text-sm font-medium text-slate-100"
+                >
+                  Notification display duration
+                </label>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  How long non-sticky bubbles stay visible beside the Cat.
+                </p>
+              </div>
+              <select
+                id="setting-notification-duration"
+                value={catSoundSettings.notificationDurationSeconds}
+                onChange={(e) =>
+                  void updateCatSoundSettings({
+                    notificationDurationSeconds: Number(e.target.value),
+                  })
+                }
+                className="rounded-xl border border-white/10 bg-surface-900 px-3 py-1.5 font-mono text-xs text-slate-100 focus:border-orange-400 focus:outline-none"
+              >
+                <option value={0}>Sticky (until acted)</option>
+                <option value={10}>10 seconds</option>
+                <option value={15}>15 seconds (Default)</option>
+                <option value={30}>30 seconds</option>
+                <option value={60}>60 seconds</option>
+              </select>
+            </div>
+
+            <div className="rounded-xl border border-white/5 bg-surface-950/60 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <label
+                    htmlFor="setting-quiet-hours"
+                    className="cursor-pointer text-sm font-medium text-slate-100"
+                  >
+                    Quiet hours
+                  </label>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    Suppress audio notifications during scheduled rest hours.
+                  </p>
+                </div>
+                <input
+                  id="setting-quiet-hours"
+                  type="checkbox"
+                  checked={catSoundSettings.quietHoursEnabled}
+                  onChange={(e) =>
+                    void updateCatSoundSettings({ quietHoursEnabled: e.target.checked })
+                  }
+                  className="h-4 w-4 cursor-pointer accent-orange-500"
+                />
+              </div>
+              <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-slate-300">
+                <label htmlFor="setting-quiet-start" className="text-slate-400">
+                  From
+                </label>
+                <input
+                  id="setting-quiet-start"
+                  type="time"
+                  value={catSoundSettings.quietHoursStart}
+                  disabled={!catSoundSettings.quietHoursEnabled}
+                  onChange={(e) => {
+                    if (e.target.value) {
+                      void updateCatSoundSettings({ quietHoursStart: e.target.value });
+                    }
+                  }}
+                  className="rounded-lg border border-white/10 bg-surface-900 px-2.5 py-1 font-mono text-xs text-slate-100 disabled:opacity-50"
+                />
+                <label htmlFor="setting-quiet-end" className="text-slate-400">
+                  to
+                </label>
+                <input
+                  id="setting-quiet-end"
+                  type="time"
+                  value={catSoundSettings.quietHoursEnd}
+                  disabled={!catSoundSettings.quietHoursEnabled}
+                  onChange={(e) => {
+                    if (e.target.value) {
+                      void updateCatSoundSettings({ quietHoursEnd: e.target.value });
+                    }
+                  }}
+                  className="rounded-lg border border-white/10 bg-surface-900 px-2.5 py-1 font-mono text-xs text-slate-100 disabled:opacity-50"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/5 bg-surface-950/60 p-3.5">
+            <p className="text-xs text-slate-400">
+              Audio runs 100% locally (bundled WAV chimes + offline speech synthesis). No
+              microphone access, no cloud audio upload, and loud chimes auto-suppress when
+              fullscreen apps are active.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void testCatVoice()}
+                className="rounded-xl border border-orange-500/35 bg-orange-500/15 px-3 py-1.5 text-xs font-semibold text-orange-200 transition hover:bg-orange-500/25"
+              >
+                Test voice
+              </button>
+              <button
+                type="button"
+                onClick={() => void testNotificationSound('notification_chime')}
+                className="rounded-xl border border-white/15 bg-surface-800 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-surface-700"
+              >
+                Test notification sound
+              </button>
+              <button
+                type="button"
+                onClick={() => void triggerCatNotification('daily_review')}
+                className="rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
+              >
+                Preview Cat bubble
+              </button>
+            </div>
+          </div>
+        </div>
+      </Card>
 
       {/* Browser Domain Intelligence & Native Messaging */}
       <Card className="border-orange-500/20">

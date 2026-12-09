@@ -4,6 +4,11 @@ import type {
   ActivityFilterOptions,
   AiSettings,
   AiSettingsUpdateInput,
+  CatAudioCommand,
+  CatNotification,
+  CatNotificationType,
+  CatSoundEffect,
+  CatSoundSettings,
   CompanionAppStateSnapshot,
   DailyReport,
   InsightsTrendFilter,
@@ -60,12 +65,23 @@ export const IPC_CHANNELS = {
   CLEAR_AI_API_KEY: 'companion:clear-ai-api-key',
   DELETE_AI_REPORTS: 'companion:delete-ai-reports',
   UPDATE_REVIEW_TIME: 'companion:update-review-time',
+  // Cat Notification & Sound System channels
+  ACT_ON_NOTIFICATION: 'companion:act-on-notification',
+  DISMISS_CAT_NOTIFICATION: 'companion:dismiss-cat-notification',
+  TRIGGER_CAT_NOTIFICATION: 'companion:trigger-cat-notification',
+  UPDATE_CAT_SOUND_SETTINGS: 'companion:update-cat-sound-settings',
+  TEST_CAT_VOICE: 'companion:test-cat-voice',
+  TEST_NOTIFICATION_SOUND: 'companion:test-notification-sound',
+  REPORT_CAT_TALKING_STATE: 'companion:report-cat-talking-state',
+  SPEAK_OFFLINE_FALLBACK: 'companion:speak-offline-fallback',
+  STOP_OFFLINE_SPEECH: 'companion:stop-offline-speech',
   // Main -> Renderer push channels
   APP_STATE_CHANGED: 'companion:app-state-changed',
   DASHBOARD_NAVIGATE_EVENT: 'companion:dashboard-navigate',
   INVITATION_TRIGGERED_EVENT: 'companion:invitation-triggered',
   ACTIVITY_DATA_UPDATED: 'companion:activity-data-updated',
   DAILY_REPORT_UPDATED: 'companion:daily-report-updated',
+  CAT_AUDIO_COMMAND: 'companion:cat-audio-command',
 } as const;
 
 export const VALID_NAV_SECTIONS: readonly NavSection[] = [
@@ -361,6 +377,99 @@ export function isValidAiSettingsUpdate(
   return true;
 }
 
+export type CatSoundSettingsUpdate = Partial<CatSoundSettings>;
+
+export const VALID_CAT_NOTIFICATION_TYPES: readonly CatNotificationType[] = [
+  'daily_review',
+  'goal_completed',
+  'milestone',
+  'activity_insight',
+  'tracking_paused',
+  'weekly_review',
+];
+
+export const VALID_CAT_SOUND_EFFECTS: readonly CatSoundEffect[] = [
+  'notification_chime',
+  'button_click',
+  'celebration',
+  'soft_idle',
+  'none',
+];
+
+export function isValidCatNotificationType(
+  value: unknown
+): value is CatNotificationType {
+  return (
+    typeof value === 'string' &&
+    VALID_CAT_NOTIFICATION_TYPES.includes(value as CatNotificationType)
+  );
+}
+
+export function isValidCatSoundEffect(value: unknown): value is CatSoundEffect {
+  return (
+    typeof value === 'string' &&
+    VALID_CAT_SOUND_EFFECTS.includes(value as CatSoundEffect)
+  );
+}
+
+export function isValidCatSoundSettingsUpdate(
+  value: unknown
+): value is CatSoundSettingsUpdate {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const c = value as Record<string, unknown>;
+  if (c.catVoiceEnabled !== undefined && typeof c.catVoiceEnabled !== 'boolean') {
+    return false;
+  }
+  if (
+    c.soundEffectsEnabled !== undefined &&
+    typeof c.soundEffectsEnabled !== 'boolean'
+  ) {
+    return false;
+  }
+  if (c.muteAll !== undefined && typeof c.muteAll !== 'boolean') {
+    return false;
+  }
+  if (c.quietHoursEnabled !== undefined && typeof c.quietHoursEnabled !== 'boolean') {
+    return false;
+  }
+  if (
+    c.voiceVolume !== undefined &&
+    (typeof c.voiceVolume !== 'number' ||
+      !Number.isFinite(c.voiceVolume) ||
+      c.voiceVolume < 0 ||
+      c.voiceVolume > 1)
+  ) {
+    return false;
+  }
+  if (
+    c.soundEffectsVolume !== undefined &&
+    (typeof c.soundEffectsVolume !== 'number' ||
+      !Number.isFinite(c.soundEffectsVolume) ||
+      c.soundEffectsVolume < 0 ||
+      c.soundEffectsVolume > 1)
+  ) {
+    return false;
+  }
+  if (
+    c.notificationDurationSeconds !== undefined &&
+    (typeof c.notificationDurationSeconds !== 'number' ||
+      !Number.isFinite(c.notificationDurationSeconds) ||
+      c.notificationDurationSeconds < 0 ||
+      c.notificationDurationSeconds > 300)
+  ) {
+    return false;
+  }
+  if (c.quietHoursStart !== undefined && !isValidReviewTimeLocal(c.quietHoursStart)) {
+    return false;
+  }
+  if (c.quietHoursEnd !== undefined && !isValidReviewTimeLocal(c.quietHoursEnd)) {
+    return false;
+  }
+  return true;
+}
+
 export interface CompanionBridgeApi {
   openDashboard: (section?: NavSection) => Promise<CompanionAppStateSnapshot>;
   navigateDashboard: (section: NavSection) => Promise<CompanionAppStateSnapshot>;
@@ -423,6 +532,26 @@ export interface CompanionBridgeApi {
   clearAiApiKey: () => Promise<AiSettings>;
   deleteAiReports: () => Promise<{ clearedCount: number }>;
   updateReviewTime: (reviewTimeLocal: string) => Promise<ActivityDashboardData>;
+  // Cat Notification & Sound System methods
+  actOnNotification: (
+    notificationId: string,
+    actionId: string
+  ) => Promise<CompanionAppStateSnapshot>;
+  dismissCatNotification: (
+    notificationId: string
+  ) => Promise<CompanionAppStateSnapshot>;
+  triggerCatNotification: (
+    type: CatNotificationType,
+    reportDate?: string
+  ) => Promise<CatNotification | null>;
+  updateCatSoundSettings: (
+    updates: CatSoundSettingsUpdate
+  ) => Promise<ActivityDashboardData>;
+  testCatVoice: (text?: string) => Promise<void>;
+  testNotificationSound: (effect?: CatSoundEffect) => Promise<void>;
+  reportCatTalkingState: (talking: boolean) => Promise<void>;
+  speakOfflineFallback: (text: string, volume: number) => Promise<boolean>;
+  stopOfflineSpeech: () => Promise<void>;
   onAppStateChanged: (
     listener: (snapshot: CompanionAppStateSnapshot) => void
   ) => () => void;
@@ -432,4 +561,5 @@ export interface CompanionBridgeApi {
     listener: (data: ActivityDashboardData) => void
   ) => () => void;
   onDailyReportUpdated: (listener: (report: DailyReport) => void) => () => void;
+  onCatAudioCommand: (listener: (cmd: CatAudioCommand) => void) => () => void;
 }

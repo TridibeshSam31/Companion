@@ -214,4 +214,42 @@ export const DATABASE_MIGRATIONS: readonly Migration[] = [
       );`,
     ],
   },
+  {
+    version: 4,
+    name: 'phase3_cat_notifications_voice_and_sounds',
+    statements: [
+      `ALTER TABLE user_settings ADD COLUMN cat_voice_enabled INTEGER NOT NULL DEFAULT 1;`,
+      `ALTER TABLE user_settings ADD COLUMN sound_effects_enabled INTEGER NOT NULL DEFAULT 1;`,
+      `ALTER TABLE user_settings ADD COLUMN voice_volume REAL NOT NULL DEFAULT 0.7;`,
+      `ALTER TABLE user_settings ADD COLUMN sound_effects_volume REAL NOT NULL DEFAULT 0.6;`,
+      `ALTER TABLE user_settings ADD COLUMN mute_all INTEGER NOT NULL DEFAULT 0;`,
+      `ALTER TABLE user_settings ADD COLUMN notification_duration_seconds INTEGER NOT NULL DEFAULT 15;`,
+      `ALTER TABLE user_settings ADD COLUMN quiet_hours_enabled INTEGER NOT NULL DEFAULT 0;`,
+      `ALTER TABLE user_settings ADD COLUMN quiet_hours_start TEXT NOT NULL DEFAULT '23:00';`,
+      `ALTER TABLE user_settings ADD COLUMN quiet_hours_end TEXT NOT NULL DEFAULT '07:00';`,
+      `CREATE TABLE IF NOT EXISTS cat_notifications (
+        id TEXT PRIMARY KEY,
+        dedupe_key TEXT NOT NULL UNIQUE,
+        type TEXT NOT NULL CHECK (type IN (
+          'daily_review',
+          'goal_completed',
+          'milestone',
+          'activity_insight',
+          'tracking_paused',
+          'weekly_review'
+        )),
+        title TEXT NOT NULL,
+        message TEXT NOT NULL,
+        priority TEXT NOT NULL CHECK (priority IN ('low', 'normal', 'high')),
+        created_at TEXT NOT NULL,
+        expires_at TEXT,
+        actions_json TEXT NOT NULL,
+        voice_text TEXT,
+        sound_effect TEXT NOT NULL,
+        dismissed_at TEXT,
+        sound_played_at TEXT
+      );`,
+      `CREATE INDEX IF NOT EXISTS idx_cat_notifications_created ON cat_notifications(created_at DESC);`,
+    ],
+  },
 ] as const;

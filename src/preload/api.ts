@@ -5,6 +5,9 @@ import {
   isValidActivityFilters,
   isValidAiSettingsUpdate,
   isValidBoolean,
+  isValidCatNotificationType,
+  isValidCatSoundEffect,
+  isValidCatSoundSettingsUpdate,
   isValidClassificationUpdate,
   isValidDomainRuleInput,
   isValidGoalCreateInput,
@@ -17,6 +20,7 @@ import {
   isValidPetMoveDelta,
   isValidRecommendationStatus,
   isValidReviewTimeLocal,
+  type CatSoundSettingsUpdate,
   type ClassificationUpdateInput,
   type CompanionBridgeApi,
   type DomainRuleInput,
@@ -30,6 +34,9 @@ import type {
   ActivityDashboardData,
   ActivityFilterOptions,
   AiSettingsUpdateInput,
+  CatAudioCommand,
+  CatNotificationType,
+  CatSoundEffect,
   CompanionAppStateSnapshot,
   DailyReport,
   InsightsTrendFilter,
@@ -267,6 +274,79 @@ export function createCompanionBridgeApi(
       return ipc.invoke(IPC_CHANNELS.UPDATE_REVIEW_TIME, reviewTimeLocal);
     },
 
+    actOnNotification: (notificationId: string, actionId: string) => {
+      if (
+        typeof notificationId !== 'string' ||
+        !notificationId.trim() ||
+        typeof actionId !== 'string' ||
+        !actionId.trim()
+      ) {
+        return Promise.reject(new TypeError('Invalid notification action arguments'));
+      }
+      return ipc.invoke(IPC_CHANNELS.ACT_ON_NOTIFICATION, notificationId, actionId);
+    },
+
+    dismissCatNotification: (notificationId: string) => {
+      if (typeof notificationId !== 'string' || !notificationId.trim()) {
+        return Promise.reject(new TypeError('Invalid notificationId'));
+      }
+      return ipc.invoke(IPC_CHANNELS.DISMISS_CAT_NOTIFICATION, notificationId);
+    },
+
+    triggerCatNotification: (type: CatNotificationType, reportDate?: string) => {
+      if (!isValidCatNotificationType(type)) {
+        return Promise.reject(new TypeError('Invalid notification type'));
+      }
+      if (reportDate !== undefined && !isValidLocalDateString(reportDate)) {
+        return Promise.reject(new TypeError('Invalid reportDate'));
+      }
+      return ipc.invoke(IPC_CHANNELS.TRIGGER_CAT_NOTIFICATION, type, reportDate);
+    },
+
+    updateCatSoundSettings: (updates: CatSoundSettingsUpdate) => {
+      if (!isValidCatSoundSettingsUpdate(updates)) {
+        return Promise.reject(new TypeError('Invalid cat sound settings payload'));
+      }
+      return ipc.invoke(IPC_CHANNELS.UPDATE_CAT_SOUND_SETTINGS, updates);
+    },
+
+    testCatVoice: (text?: string) => {
+      if (text !== undefined && typeof text !== 'string') {
+        return Promise.reject(new TypeError('Invalid voice test text'));
+      }
+      return ipc.invoke(IPC_CHANNELS.TEST_CAT_VOICE, text);
+    },
+
+    testNotificationSound: (effect?: CatSoundEffect) => {
+      if (effect !== undefined && !isValidCatSoundEffect(effect)) {
+        return Promise.reject(new TypeError('Invalid sound effect'));
+      }
+      return ipc.invoke(IPC_CHANNELS.TEST_NOTIFICATION_SOUND, effect);
+    },
+
+    reportCatTalkingState: (talking: boolean) => {
+      if (!isValidBoolean(talking)) {
+        return Promise.reject(new TypeError('Invalid talking boolean'));
+      }
+      return ipc.invoke(IPC_CHANNELS.REPORT_CAT_TALKING_STATE, talking);
+    },
+
+    speakOfflineFallback: (text: string, volume: number) => {
+      if (
+        typeof text !== 'string' ||
+        !text.trim() ||
+        typeof volume !== 'number' ||
+        !Number.isFinite(volume) ||
+        volume < 0 ||
+        volume > 1
+      ) {
+        return Promise.reject(new TypeError('Invalid offline speech arguments'));
+      }
+      return ipc.invoke(IPC_CHANNELS.SPEAK_OFFLINE_FALLBACK, text, volume);
+    },
+
+    stopOfflineSpeech: () => ipc.invoke(IPC_CHANNELS.STOP_OFFLINE_SPEECH),
+
     onAppStateChanged: (listener: (snapshot: CompanionAppStateSnapshot) => void) => {
       const wrapped = (
         _event: IpcRendererEvent,
@@ -319,6 +399,16 @@ export function createCompanionBridgeApi(
       ipc.on(IPC_CHANNELS.DAILY_REPORT_UPDATED, wrapped);
       return () => {
         ipc.removeListener(IPC_CHANNELS.DAILY_REPORT_UPDATED, wrapped);
+      };
+    },
+
+    onCatAudioCommand: (listener: (cmd: CatAudioCommand) => void) => {
+      const wrapped = (_event: IpcRendererEvent, cmd: CatAudioCommand) => {
+        listener(cmd);
+      };
+      ipc.on(IPC_CHANNELS.CAT_AUDIO_COMMAND, wrapped);
+      return () => {
+        ipc.removeListener(IPC_CHANNELS.CAT_AUDIO_COMMAND, wrapped);
       };
     },
   };

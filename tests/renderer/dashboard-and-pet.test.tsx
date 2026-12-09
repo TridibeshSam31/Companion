@@ -488,6 +488,15 @@ function createMockCompanionApi(
     }),
     deleteAiReports: vi.fn().mockResolvedValue({ clearedCount: 1 }),
     updateReviewTime: vi.fn().mockResolvedValue(activityData),
+    actOnNotification: vi.fn().mockResolvedValue(snapshot),
+    dismissCatNotification: vi.fn().mockResolvedValue(snapshot),
+    triggerCatNotification: vi.fn().mockResolvedValue(null),
+    updateCatSoundSettings: vi.fn().mockResolvedValue(activityData),
+    testCatVoice: vi.fn().mockResolvedValue(undefined),
+    testNotificationSound: vi.fn().mockResolvedValue(undefined),
+    reportCatTalkingState: vi.fn().mockResolvedValue(undefined),
+    speakOfflineFallback: vi.fn().mockResolvedValue(true),
+    stopOfflineSpeech: vi.fn().mockResolvedValue(undefined),
     updateMonitorSettings: vi.fn().mockResolvedValue(activityData),
     openPetContextMenu: vi.fn().mockResolvedValue(undefined),
     onAppStateChanged: vi.fn(() => () => {}),
@@ -495,6 +504,7 @@ function createMockCompanionApi(
     onInvitationTriggered: vi.fn(() => () => {}),
     onActivityDataUpdated: vi.fn(() => () => {}),
     onDailyReportUpdated: vi.fn(() => () => {}),
+    onCatAudioCommand: vi.fn(() => () => {}),
   };
 }
 
@@ -567,6 +577,17 @@ describe('COMPANION Phase 1 Dashboard UI & Real Activity Integration', () => {
     expect(mockApi.updateMonitorSettings).toHaveBeenCalledWith({
       idleThresholdSeconds: 120,
     });
+
+    // Cat & Sounds settings controls
+    expect(screen.getByText('Cat & Sounds')).toBeInTheDocument();
+    expect(screen.getByLabelText('Enable Cat voice')).toBeChecked();
+    expect(screen.getByLabelText('Enable sound effects')).toBeChecked();
+    fireEvent.click(screen.getByLabelText('Mute all audio'));
+    expect(mockApi.updateCatSoundSettings).toHaveBeenCalledWith({ muteAll: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Test voice' }));
+    expect(mockApi.testCatVoice).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Test notification sound' }));
+    expect(mockApi.testNotificationSound).toHaveBeenCalledWith('notification_chime');
   });
 
   it('handles loading, empty, paused, unavailable, and database error UX states cleanly', async () => {

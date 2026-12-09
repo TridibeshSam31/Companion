@@ -8,6 +8,9 @@ import {
   isValidActivityFilters,
   isValidAiSettingsUpdate,
   isValidBoolean,
+  isValidCatNotificationType,
+  isValidCatSoundEffect,
+  isValidCatSoundSettingsUpdate,
   isValidClassificationUpdate,
   isValidDomainRuleInput,
   isValidGoalCreateInput,
@@ -20,6 +23,7 @@ import {
   isValidPetMoveDelta,
   isValidRecommendationStatus,
   isValidReviewTimeLocal,
+  type CatSoundSettingsUpdate,
   type ClassificationUpdateInput,
   type DomainRuleInput,
   type GoalCreateInput,
@@ -32,6 +36,9 @@ import type {
   ActivityFilterOptions,
   AiSettings,
   AiSettingsUpdateInput,
+  CatNotification,
+  CatNotificationType,
+  CatSoundEffect,
   CompanionAppStateSnapshot,
   DailyReport,
   InsightsTrendFilter,
@@ -100,6 +107,24 @@ export interface CompanionIpcController {
   clearAiApiKey?: () => AiSettings;
   deleteAiReports?: () => { clearedCount: number };
   updateReviewTime?: (reviewTimeLocal: string) => ActivityDashboardData;
+  // Cat Notification & Sound System
+  actOnNotification?: (
+    notificationId: string,
+    actionId: string
+  ) => CompanionAppStateSnapshot;
+  dismissCatNotification?: (notificationId: string) => CompanionAppStateSnapshot;
+  triggerCatNotification?: (
+    type: CatNotificationType,
+    reportDate?: string
+  ) => CatNotification | null;
+  updateCatSoundSettings?: (
+    updates: CatSoundSettingsUpdate
+  ) => ActivityDashboardData;
+  testCatVoice?: (text?: string) => void;
+  testNotificationSound?: (effect?: CatSoundEffect) => void;
+  reportCatTalkingState?: (talking: boolean) => void;
+  speakOfflineFallback?: (text: string, volume: number) => Promise<boolean>;
+  stopOfflineSpeech?: () => void;
 }
 
 export interface RegisterIpcOptions {
@@ -575,5 +600,125 @@ export function registerIpcHandlers(
       throw new Error('Review time setting unavailable');
     }
     return controller.updateReviewTime(reviewTimeLocal);
+  });
+
+  ipcMainApi.handle(
+    IPC_CHANNELS.ACT_ON_NOTIFICATION,
+    (event, notificationId: unknown, actionId: unknown) => {
+      assertAuthorizedSender(event, isAllowedSender);
+      if (
+        typeof notificationId !== 'string' ||
+        !notificationId.trim() ||
+        typeof actionId !== 'string' ||
+        !actionId.trim()
+      ) {
+        throw new TypeError('Invalid notification action arguments');
+      }
+      if (!controller.actOnNotification) {
+        throw new Error('Cat notification handler unavailable');
+      }
+      return controller.actOnNotification(notificationId, actionId);
+    }
+  );
+
+  ipcMainApi.handle(
+    IPC_CHANNELS.DISMISS_CAT_NOTIFICATION,
+    (event, notificationId: unknown) => {
+      assertAuthorizedSender(event, isAllowedSender);
+      if (typeof notificationId !== 'string' || !notificationId.trim()) {
+        throw new TypeError('Invalid notificationId');
+      }
+      if (!controller.dismissCatNotification) {
+        throw new Error('Cat notification handler unavailable');
+      }
+      return controller.dismissCatNotification(notificationId);
+    }
+  );
+
+  ipcMainApi.handle(
+    IPC_CHANNELS.TRIGGER_CAT_NOTIFICATION,
+    (event, type: unknown, reportDate?: unknown) => {
+      assertAuthorizedSender(event, isAllowedSender);
+      if (!isValidCatNotificationType(type)) {
+        throw new TypeError('Invalid notification type');
+      }
+      if (reportDate !== undefined && !isValidLocalDateString(reportDate)) {
+        throw new TypeError('Invalid reportDate');
+      }
+      if (!controller.triggerCatNotification) {
+        throw new Error('Cat notification handler unavailable');
+      }
+      return controller.triggerCatNotification(type, reportDate);
+    }
+  );
+
+  ipcMainApi.handle(
+    IPC_CHANNELS.UPDATE_CAT_SOUND_SETTINGS,
+    (event, updates: unknown) => {
+      assertAuthorizedSender(event, isAllowedSender);
+      if (!isValidCatSoundSettingsUpdate(updates)) {
+        throw new TypeError('Invalid cat sound settings payload');
+      }
+      if (!controller.updateCatSoundSettings) {
+        throw new Error('Sound settings handler unavailable');
+      }
+      return controller.updateCatSoundSettings(updates);
+    }
+  );
+
+  ipcMainApi.handle(IPC_CHANNELS.TEST_CAT_VOICE, (event, text?: unknown) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (text !== undefined && typeof text !== 'string') {
+      throw new TypeError('Invalid voice test text');
+    }
+    controller.testCatVoice?.(text);
+  });
+
+  ipcMainApi.handle(
+    IPC_CHANNELS.TEST_NOTIFICATION_SOUND,
+    (event, effect?: unknown) => {
+      assertAuthorizedSender(event, isAllowedSender);
+      if (effect !== undefined && !isValidCatSoundEffect(effect)) {
+        throw new TypeError('Invalid sound effect');
+      }
+      controller.testNotificationSound?.(effect);
+    }
+  );
+
+  ipcMainApi.handle(
+    IPC_CHANNELS.REPORT_CAT_TALKING_STATE,
+    (event, talking: unknown) => {
+      assertAuthorizedSender(event, isAllowedSender);
+      if (!isValidBoolean(talking)) {
+        throw new TypeError('Invalid talking state boolean');
+      }
+      controller.reportCatTalkingState?.(talking);
+    }
+  );
+
+  ipcMainApi.handle(
+    IPC_CHANNELS.SPEAK_OFFLINE_FALLBACK,
+    (event, text: unknown, volume: unknown) => {
+      assertAuthorizedSender(event, isAllowedSender);
+      if (
+        typeof text !== 'string' ||
+        !text.trim() ||
+        typeof volume !== 'number' ||
+        !Number.isFinite(volume) ||
+        volume < 0 ||
+        volume > 1
+      ) {
+        throw new TypeError('Invalid offline speech fallback arguments');
+      }
+      if (!controller.speakOfflineFallback) {
+        return false;
+      }
+      return controller.speakOfflineFallback(text, volume);
+    }
+  );
+
+  ipcMainApi.handle(IPC_CHANNELS.STOP_OFFLINE_SPEECH, (event) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    controller.stopOfflineSpeech?.();
   });
 }

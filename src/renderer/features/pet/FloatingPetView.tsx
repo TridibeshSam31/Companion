@@ -1,5 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { MonitoringStatus, PetMood } from '@shared/types';
+import {
+  DEFAULT_CAT_SOUND_SETTINGS,
+  type CatBubbleSide,
+  type CatNotification,
+  type MonitoringStatus,
+  type PetMood,
+} from '@shared/types';
+import { SoundService } from '@renderer/services/sound-service';
+import { resolveCatAnimationState } from './cat-animation-machine';
 import { OrangeCatSvg } from './OrangeCatSvg';
 
 const DRAG_THRESHOLD_PX = 5;
@@ -11,6 +19,24 @@ export const FloatingPetView: React.FC = () => {
     useState<MonitoringStatus>('starting');
   const [hovered, setHovered] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [activeNotification, setActiveNotification] =
+    useState<CatNotification | null>(null);
+  const [bubbleSide, setBubbleSide] = useState<CatBubbleSide>('left');
+  const [isEnteringNotification, setIsEnteringNotification] = useState(false);
+  const [isTalking, setIsTalking] = useState(false);
+
+  const [soundService] = useState(
+    () =>
+      new SoundService({
+        onTalkingChange: (talking) => {
+          setIsTalking(talking);
+          void window.companionApi?.reportCatTalkingState?.(talking);
+        },
+      })
+  );
+
+  const prevNotificationIdRef = useRef<string | null>(null);
+  const entranceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const dragOriginRef = useRef<{
     pointerId: number;
@@ -26,25 +52,71 @@ export const FloatingPetView: React.FC = () => {
     }
 
     let cancelled = false;
-    void api.getAppState().then((snapshot) => {
-      if (!cancelled) {
-        setMood(snapshot.petMood);
-        setPetMessage(snapshot.petMessage ?? null);
-        setMonitoringStatus(snapshot.monitoringStatus);
-      }
-    });
-
-    const unsub = api.onAppStateChanged((snapshot) => {
+    const syncSnapshot = (snapshot: Awaited<ReturnType<typeof api.getAppState>>) => {
+      if (cancelled) return;
       setMood(snapshot.petMood);
       setPetMessage(snapshot.petMessage ?? null);
       setMonitoringStatus(snapshot.monitoringStatus);
+      setBubbleSide(snapshot.bubbleSide ?? 'left');
+
+      soundService.updateSettings(
+        snapshot.soundSettings ?? DEFAULT_CAT_SOUND_SETTINGS,
+        Boolean(snapshot.suppressLoudAudio)
+      );
+
+      const nextNotif = snapshot.activeNotification ?? null;
+      setActiveNotification(nextNotif);
+
+      if (nextNotif && prevNotificationIdRef.current !== nextNotif.id) {
+        prevNotificationIdRef.current = nextNotif.id;
+        setIsEnteringNotification(true);
+        if (entranceTimerRef.current) {
+          clearTimeout(entranceTimerRef.current);
+        }
+        entranceTimerRef.current = setTimeout(() => {
+          setIsEnteringNotification(false);
+        }, 420);
+      } else if (!nextNotif) {
+        prevNotificationIdRef.current = null;
+        setIsEnteringNotification(false);
+      }
+    };
+
+    void api.getAppState().then(syncSnapshot);
+
+    const unsubState = api.onAppStateChanged(syncSnapshot);
+    const unsubAudio = api.onCatAudioCommand?.((cmd) => {
+      if (cmd.command === 'stop') {
+        soundService.stopAll();
+        return;
+      }
+      if (cmd.command === 'play_sfx' && cmd.soundEffect) {
+        void soundService.playSoundEffect(cmd.soundEffect);
+        return;
+      }
+      if (cmd.command === 'speak_text' && cmd.voiceText) {
+        void soundService.speak(cmd.voiceText);
+        return;
+      }
+      if (cmd.command === 'play_notification') {
+        void soundService.playNotificationCue({
+          notificationId: cmd.notificationId,
+          soundEffect: cmd.soundEffect,
+          voiceText: cmd.voiceText,
+        });
+      }
     });
 
     return () => {
       cancelled = true;
-      unsub();
+      if (entranceTimerRef.current) {
+        clearTimeout(entranceTimerRef.current);
+      }
+      unsubState();
+      unsubAudio?.();
+      soundService.stopAll();
     };
-  }, []);
+  }, [soundService]);
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) {
@@ -98,6 +170,7 @@ export const FloatingPetView: React.FC = () => {
     setIsDragging(false);
 
     if (wasClick) {
+      void soundService.playSoundEffect('soft_idle');
       setMood('happy');
       void window.companionApi?.setPetMood('happy');
       void window.companionApi?.openDashboard();
@@ -112,9 +185,18 @@ export const FloatingPetView: React.FC = () => {
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
+      void soundService.playSoundEffect('soft_idle');
       void window.companionApi?.openDashboard();
     }
   };
+
+  const animationState = resolveCatAnimationState({
+    petMood: mood,
+    hasActiveNotification: Boolean(activeNotification),
+    isEnteringNotification,
+    isTalking,
+    isHovered: hovered,
+  });
 
   const statusText =
     monitoringStatus === 'active'
@@ -132,10 +214,10 @@ export const FloatingPetView: React.FC = () => {
       onMouseLeave={() => setHovered(false)}
       onContextMenu={handleContextMenu}
     >
-      {/* Subtle unobtrusive hover / context message */}
+      {/* Subtle unobtrusive hover / context message (hidden when attached speech bubble is open) */}
       <div
         className={`pointer-events-none mb-1 max-w-[190px] truncate rounded-full border border-orange-500/35 bg-surface-900/95 px-2.5 py-0.5 text-[10px] font-medium text-orange-200 shadow-lg transition-all duration-200 ${
-          (hovered || Boolean(petMessage)) && !isDragging
+          !activeNotification && (hovered || Boolean(petMessage)) && !isDragging
             ? 'translate-y-0 opacity-100'
             : 'translate-y-1 opacity-0'
         }`}
@@ -157,7 +239,13 @@ export const FloatingPetView: React.FC = () => {
           isDragging ? 'cursor-grabbing scale-105' : 'cursor-pointer hover:scale-[1.03]'
         }`}
       >
-        <OrangeCatSvg mood={mood} hovered={hovered} size={136} />
+        <OrangeCatSvg
+          mood={mood}
+          animationState={animationState}
+          lookDirection={activeNotification ? bubbleSide : null}
+          hovered={hovered}
+          size={136}
+        />
       </div>
     </div>
   );
