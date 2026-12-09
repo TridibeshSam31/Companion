@@ -3,11 +3,14 @@ import {
   Bell,
   Chrome,
   Database,
+  Download,
+  FolderOpen,
   Info,
   KeyRound,
   Palette,
   PauseCircle,
   PlayCircle,
+  RefreshCw,
   ShieldCheck,
   Sliders,
   Sparkles,
@@ -106,6 +109,15 @@ export const SettingsPage: React.FC = () => {
     refreshTrackingDiagnostics,
     speechDiagnostics,
     refreshSpeechDiagnostics,
+    openOnboarding,
+    setCrashReportingOptIn,
+    releaseMetadata,
+    updateStatus,
+    openExtensionFolder,
+    checkForUpdates,
+    downloadUpdate,
+    installUpdate,
+    exportDiagnostics,
   } = useCompanionState();
 
   const [extensionIdInput, setExtensionIdInput] = useState('');
@@ -116,6 +128,9 @@ export const SettingsPage: React.FC = () => {
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [aiStatusMsg, setAiStatusMsg] = useState<string | null>(null);
+  const [extFolderMsg, setExtFolderMsg] = useState<string | null>(null);
+  const [diagExportMsg, setDiagExportMsg] = useState<string | null>(null);
+  const [updateBusy, setUpdateBusy] = useState(false);
 
   const persisted = activityData.settings;
   const isTrackingActive = activityData.monitoringStatus === 'active';
@@ -758,6 +773,53 @@ export const SettingsPage: React.FC = () => {
               {hostRegisterStatus && (
                 <p className="text-[11px] text-orange-200">{hostRegisterStatus}</p>
               )}
+
+              <div className="space-y-1.5 border-t border-white/10 pt-2.5 text-[11px] text-slate-400">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    Extension folder:{' '}
+                    <code className="font-mono text-slate-300">
+                      {releaseMetadata?.extensionResourcePath ?? 'extension/dist'}
+                    </code>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void openExtensionFolder().then((res) =>
+                        setExtFolderMsg(
+                          res.ok
+                            ? `Opened ${res.path}`
+                            : (res.error ?? 'Could not open extension folder.')
+                        )
+                      );
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-surface-900 px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-surface-800"
+                  >
+                    <FolderOpen className="h-3 w-3 text-orange-400" aria-hidden="true" />
+                    Open Extension Folder
+                  </button>
+                </div>
+                {releaseMetadata?.extensionPackagePath && (
+                  <p>
+                    Beta ZIP:{' '}
+                    <code className="font-mono text-slate-300">
+                      {releaseMetadata.extensionPackagePath}
+                    </code>
+                  </p>
+                )}
+                {activityData.browserTrackingEnabled &&
+                  activityData.browserConnectionStatus !== 'connected' && (
+                    <p className="rounded-lg border border-amber-500/25 bg-amber-500/10 p-2 text-amber-200">
+                      Troubleshooting ({activityData.browserConnectionStatus}): Enable Developer
+                      Mode at <code className="font-mono">chrome://extensions</code>, click Load
+                      unpacked on the extension folder above, paste the Extension ID, click
+                      Register Host, then click the COMPANION extension icon once to verify.
+                    </p>
+                  )}
+                {extFolderMsg && (
+                  <p className="text-orange-200">{extFolderMsg}</p>
+                )}
+              </div>
             </form>
 
             {/* Excluded Domains & Clear History */}
@@ -1120,6 +1182,120 @@ export const SettingsPage: React.FC = () => {
           </dl>
         </Card>
       </div>
+
+      {/* Software Updates, Onboarding & Sanitized Diagnostics */}
+      <Card className="border-orange-500/20">
+        <CardHeader
+          title="Updates, Onboarding & Sanitized Diagnostics"
+          subtitle={`COMPANION v${releaseMetadata?.version ?? '0.4.0'} — Beta release controls & local log export`}
+          rightSlot={
+            <button
+              type="button"
+              onClick={() => openOnboarding()}
+              className="rounded-xl border border-white/10 bg-surface-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-surface-700"
+            >
+              Open Onboarding Guide
+            </button>
+          }
+        />
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-surface-950/65 p-3.5">
+            <div className="space-y-1 text-xs">
+              <div className="font-semibold text-white">
+                Auto-Update Status:{' '}
+                <span className="font-mono text-orange-300">
+                  {updateStatus?.status ?? 'unconfigured'}
+                </span>
+              </div>
+              <p className="text-slate-400">
+                {updateStatus?.message ??
+                  'Auto-update feed is not configured for this build.'}
+              </p>
+              {updateStatus?.lastCheckedAt && (
+                <p className="font-mono text-[11px] text-slate-500">
+                  Last checked: {new Date(updateStatus.lastCheckedAt).toLocaleString()}
+                </p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={updateBusy}
+                onClick={() => {
+                  setUpdateBusy(true);
+                  void checkForUpdates().finally(() => setUpdateBusy(false));
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-surface-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-surface-700 disabled:opacity-50"
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                Check for Updates
+              </button>
+              {updateStatus?.status === 'available' && (
+                <button
+                  type="button"
+                  disabled={updateBusy}
+                  onClick={() => {
+                    setUpdateBusy(true);
+                    void downloadUpdate().finally(() => setUpdateBusy(false));
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-orange-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-orange-400 disabled:opacity-50"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  Download Update
+                </button>
+              )}
+              {updateStatus?.status === 'downloaded' && (
+                <button
+                  type="button"
+                  onClick={() => void installUpdate()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                >
+                  Restart &amp; Install Update
+                </button>
+              )}
+            </div>
+          </div>
+
+          <ToggleRow
+            id="setting-crash-reporting-opt-in"
+            label="Crash diagnostics preference (opt-in)"
+            description="Records preference for sanitized crash diagnostics. Local logs auto-rotate (14-day retention) and redact tokens/URLs; export manually anytime below."
+            checked={Boolean(persisted.crashReportingOptIn)}
+            onChange={(checked) => void setCrashReportingOptIn(checked)}
+            badgeText={persisted.crashReportingOptIn ? 'OPTED IN' : 'OFF'}
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/5 bg-surface-950/60 p-3.5">
+            <div className="text-xs text-slate-400">
+              Export a sanitized JSON diagnostic report (app/OS versions, sidecar &amp; DB status,
+              last heartbeat, and scrubbed logs — zero keystrokes, titles, or URLs).
+              {diagExportMsg && (
+                <div className="mt-1 font-mono text-[11px] text-orange-200">
+                  {diagExportMsg}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                void exportDiagnostics().then((res) => {
+                  if (res.cancelled) {
+                    setDiagExportMsg('Export cancelled.');
+                  } else if (res.ok && res.filePath) {
+                    setDiagExportMsg(`Exported to ${res.filePath}`);
+                  } else {
+                    setDiagExportMsg(res.error ?? 'Failed to export diagnostics.');
+                  }
+                });
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-orange-500/35 bg-orange-500/15 px-3 py-1.5 text-xs font-semibold text-orange-200 hover:bg-orange-500/25"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              Export Diagnostics (.json)
+            </button>
+          </div>
+        </div>
+      </Card>
 
       {trackingDiagnostics?.isDev && (
         <Card className="border-white/10">

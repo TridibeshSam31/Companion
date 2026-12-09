@@ -1183,6 +1183,8 @@ export class CompanionSqliteDatabase {
       response_cooldown_seconds?: number;
       inactivity_return_minutes?: number;
       last_spoken_response_at?: string | null;
+      onboarding_completed?: number;
+      crash_reporting_opt_in?: number;
       created_at: string;
       updated_at: string;
     }>('SELECT * FROM user_settings WHERE id = 1');
@@ -1222,6 +1224,8 @@ export class CompanionSqliteDatabase {
       responseCooldownSeconds: Number(row.response_cooldown_seconds ?? 45),
       inactivityReturnMinutes: Number(row.inactivity_return_minutes ?? 15),
       lastSpokenResponseAt: row.last_spoken_response_at ?? null,
+      onboardingCompleted: (row.onboarding_completed ?? 0) === 1,
+      crashReportingOptIn: (row.crash_reporting_opt_in ?? 0) === 1,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -1259,6 +1263,8 @@ export class CompanionSqliteDatabase {
         | 'responseCooldownSeconds'
         | 'inactivityReturnMinutes'
         | 'lastSpokenResponseAt'
+        | 'onboardingCompleted'
+        | 'crashReportingOptIn'
       >
     >
   ): PersistedUserSettings {
@@ -1299,6 +1305,8 @@ export class CompanionSqliteDatabase {
            response_cooldown_seconds = ?,
            inactivity_return_minutes = ?,
            last_spoken_response_at = ?,
+           onboarding_completed = ?,
+           crash_reporting_opt_in = ?,
            updated_at = ?
        WHERE id = 1`,
       [
@@ -1330,6 +1338,8 @@ export class CompanionSqliteDatabase {
         next.responseCooldownSeconds ?? 45,
         next.inactivityReturnMinutes ?? 15,
         next.lastSpokenResponseAt ?? null,
+        (next.onboardingCompleted ?? false) ? 1 : 0,
+        (next.crashReportingOptIn ?? false) ? 1 : 0,
         next.updatedAt,
       ]
     );

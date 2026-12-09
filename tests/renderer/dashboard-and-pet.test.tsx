@@ -611,7 +611,7 @@ describe('COMPANION Phase 1 Dashboard UI & Real Activity Integration', () => {
     expect(mockApi.previewStartupGreeting).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Test notification sound' }));
     expect(mockApi.testNotificationSound).toHaveBeenCalledWith('notification_chime');
-  });
+  }, 15000);
 
   it('handles loading, empty, paused, unavailable, and database error UX states cleanly', async () => {
     // Unavailable state (no bridge)

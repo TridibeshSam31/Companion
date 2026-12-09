@@ -1,0 +1,8 @@
+# COMPANION — Known Issues (`0.4.0` Beta)
+
+1. **Windows SmartScreen Warning on Unsigned Installer:** `COMPANION-Setup-0.4.0-win-x64.exe` and bundled binaries are unsigned during private beta. Windows Defender SmartScreen displays "Windows protected your PC" until Authenticode signing is configured.
+2. **Chrome Web Store Publication Pending:** Chrome extension installation requires enabling Developer Mode and loading `<InstallDir>\resources\extension` unpacked until Chrome Web Store submission and approval finish.
+3. **Auto-Update Requires Published Release Artifacts:** `app-update.yml` points to `TridibeshSam31/Companion` GitHub Releases; checks return `"No published release feed is available at the configured URL yet."` cleanly until an actual release (`COMPANION-Setup-0.4.0-win-x64.exe` + `latest.yml` + `.blockmap`) is uploaded or `COMPANION_UPDATE_URL` is configured.
+4. **First-Run Kokoro Neural TTS Warm-Up:** On initial launch with an empty `%APPDATA%\companion\models` folder, warming `Kokoro-82M` (~92 MB ONNX model) uses brief main-process CPU (~2.4% measured across an 8s interval) while caching weights locally; Windows SAPI5 serves automatically as offline fallback if unavailable.
+5. **Installer Disk Footprint (~258 MB):** Bundling `onnxruntime-node` and `@huggingface/transformers` inside `app.asar` / `app.asar.unpacked` results in a ~257.7 MB NSIS setup executable.
+6. **Electron 34.x Advisory Posture:** Production runtime uses Electron `34.5.8` (strict `contextIsolation`, `sandbox: true`, `nodeIntegration: false`, strict CSP); upgrading to Electron 42+ is scheduled after beta stability feedback.

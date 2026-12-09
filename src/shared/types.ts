@@ -266,6 +266,8 @@ export interface PersistedUserSettings extends Partial<CatSoundSettings> {
   lastGreetingAt?: string | null;
   lastAppLaunchAt?: string | null;
   lastSpokenResponseAt?: string | null;
+  onboardingCompleted?: boolean;
+  crashReportingOptIn?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -846,4 +848,73 @@ export interface CompanionAppStateSnapshot {
   browserTrackingEnabled: boolean;
   browserConnectionStatus: BrowserConnectionStatus;
   monitoringError: string | null;
+}
+
+export interface OnboardingCompletionInput {
+  trackingEnabled?: boolean;
+  browserTrackingEnabled?: boolean;
+  crashReportingOptIn?: boolean;
+}
+
+export interface AppReleaseMetadata {
+  version: string;
+  isPackaged: boolean;
+  userDataDir: string;
+  databasePath: string;
+  extensionResourcePath: string;
+  extensionPackagePath: string | null;
+  nativeHostBinaryPath: string;
+}
+
+export type UpdateStatusState =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'not_available'
+  | 'downloading'
+  | 'downloaded'
+  | 'unconfigured'
+  | 'error';
+
+export interface AppUpdateStatus {
+  status: UpdateStatusState;
+  currentVersion: string;
+  availableVersion: string | null;
+  releaseDate: string | null;
+  progressPercent: number | null;
+  downloadedVersion: string | null;
+  message: string;
+  isConfigured: boolean;
+  feedUrl: string | null;
+  lastCheckedAt: string | null;
+}
+
+export interface DiagnosticErrorEntry {
+  timestamp: string;
+  source: string;
+  message: string;
+}
+
+export interface SanitizedDiagnosticBundle {
+  exportedAt: string;
+  appVersion: string;
+  osPlatform: string;
+  osRelease: string;
+  osArch: string;
+  electronVersion: string;
+  nodeVersion: string;
+  isPackaged: boolean;
+  monitoringStatus: MonitoringStatus;
+  databaseStatus: {
+    initialized: boolean;
+    lastPersistAt: string | null;
+    lastPersistError: string | null;
+  };
+  sidecarStatus: MonitoringStatus;
+  extensionStatus: BrowserConnectionStatus;
+  lastHeartbeatAt: string | null;
+  updateStatus: AppUpdateStatus;
+  crashReportingOptIn: boolean;
+  recentErrors: DiagnosticErrorEntry[];
+  recentLogLines: string[];
 }

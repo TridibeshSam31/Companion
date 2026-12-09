@@ -327,12 +327,12 @@ describe('Startup Greeting Cooldown, Context Variants & Offline Windows SAPI5 Li
       if (process.platform !== 'win32') {
         return;
       }
-      const sapi = new OfflineWindowsSapiVoice();
+      const sapi = new OfflineWindowsSapiVoice({ silent: true });
       const events: string[] = [];
       try {
         const warmed = await sapi.warmUp();
         expect(warmed).toBe(true);
-        const ok = await sapi.speak('Hi there!', 0.15, {
+        const ok = await sapi.speak('Hi there!', 0, {
           onEvent: (evt) => events.push(evt.phase),
         });
         expect(ok).toBe(true);

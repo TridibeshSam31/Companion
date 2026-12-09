@@ -13,6 +13,8 @@ import {
   type ActivityFilterOptions,
   type AiSettings,
   type AiSettingsUpdateInput,
+  type AppReleaseMetadata,
+  type AppUpdateStatus,
   type CatNotification,
   type CatNotificationType,
   type CatSoundEffect,
@@ -24,6 +26,7 @@ import {
   type InsightsTrendFilter,
   type NavSection,
   type NotificationInvitationState,
+  type OnboardingCompletionInput,
   type PersistedGoalItem,
   type PetMood,
   type RecommendationStatus,
@@ -188,6 +191,24 @@ export interface CompanionContextValue {
   refreshTrackingDiagnostics: () => Promise<void>;
   speechDiagnostics: SpeechDiagnosticsSnapshot | null;
   refreshSpeechDiagnostics: () => Promise<void>;
+  // Phase 4 onboarding, release metadata, updates & diagnostics
+  onboardingOpen: boolean;
+  openOnboarding: () => void;
+  closeOnboarding: () => void;
+  completeOnboarding: (input?: OnboardingCompletionInput) => Promise<void>;
+  setCrashReportingOptIn: (optIn: boolean) => Promise<void>;
+  releaseMetadata: AppReleaseMetadata | null;
+  updateStatus: AppUpdateStatus | null;
+  openExtensionFolder: () => Promise<{ ok: boolean; path?: string; error?: string }>;
+  checkForUpdates: () => Promise<AppUpdateStatus | null>;
+  downloadUpdate: () => Promise<AppUpdateStatus | null>;
+  installUpdate: () => Promise<{ ok: boolean; message: string }>;
+  exportDiagnostics: () => Promise<{
+    ok: boolean;
+    filePath?: string;
+    cancelled?: boolean;
+    error?: string;
+  }>;
 }
 
 const CompanionStateContext = createContext<CompanionContextValue | null>(null);
@@ -217,6 +238,10 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
     useState<TrackingDiagnosticsSnapshot | null>(null);
   const [speechDiagnostics, setSpeechDiagnostics] =
     useState<SpeechDiagnosticsSnapshot | null>(null);
+  const [onboardingManualOpen, setOnboardingManualOpen] = useState(false);
+  const [releaseMetadata, setReleaseMetadata] =
+    useState<AppReleaseMetadata | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<AppUpdateStatus | null>(null);
   const [dailyReports, setDailyReports] = useState<DailyReport[]>([]);
   const [currentDailyReport, setCurrentDailyReport] = useState<DailyReport | null>(null);
   const [weeklyReports, setWeeklyReports] = useState<WeeklyReport[]>([]);
@@ -407,6 +432,24 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       }
     }).catch(() => {});
 
+    void api.getReleaseMetadata?.().then((meta) => {
+      if (!cancelled && meta) {
+        setReleaseMetadata(meta);
+      }
+    }).catch(() => {});
+
+    void api.getUpdateStatus?.().then((st) => {
+      if (!cancelled && st) {
+        setUpdateStatus(st);
+      }
+    }).catch(() => {});
+
+    const unsubUpdate = api.onUpdateStatusChanged?.((st) => {
+      if (!cancelled) {
+        setUpdateStatus(st);
+      }
+    });
+
     return () => {
       cancelled = true;
       clearInterval(interval);
@@ -417,6 +460,7 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       unsubInvite();
       unsubActivity();
       unsubReport?.();
+      unsubUpdate?.();
     };
   }, [activityFilters, applyElectronSnapshot, refreshActivityData]);
 
@@ -1001,6 +1045,84 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
     }
   }, []);
 
+  const onboardingOpen =
+    onboardingManualOpen ||
+    (Boolean(typeof window !== 'undefined' && window.companionApi) &&
+      !isLoadingActivity &&
+      activityData.settings.onboardingCompleted === false);
+
+  const openOnboarding = useCallback(() => {
+    setOnboardingManualOpen(true);
+  }, []);
+
+  const closeOnboarding = useCallback(() => {
+    setOnboardingManualOpen(false);
+  }, []);
+
+  const completeOnboarding = useCallback(async (input?: OnboardingCompletionInput) => {
+    setOnboardingManualOpen(false);
+    const api = window.companionApi;
+    if (!api?.completeOnboarding) {
+      setActivityData((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, onboardingCompleted: true },
+      }));
+      return;
+    }
+    const next = await api.completeOnboarding(input);
+    setActivityData(next);
+  }, []);
+
+  const setCrashReportingOptIn = useCallback(async (optIn: boolean) => {
+    const api = window.companionApi;
+    if (!api?.setCrashReportingOptIn) {
+      return;
+    }
+    const next = await api.setCrashReportingOptIn(optIn);
+    setActivityData(next);
+  }, []);
+
+  const openExtensionFolder = useCallback(async () => {
+    const api = window.companionApi;
+    if (!api?.openExtensionFolder) {
+      return { ok: false, error: 'Desktop bridge unavailable.' };
+    }
+    return api.openExtensionFolder();
+  }, []);
+
+  const checkForUpdates = useCallback(async () => {
+    const st = (await window.companionApi?.checkForUpdates?.()) ?? null;
+    if (st) {
+      setUpdateStatus(st);
+    }
+    return st;
+  }, []);
+
+  const downloadUpdate = useCallback(async () => {
+    const st = (await window.companionApi?.downloadUpdate?.()) ?? null;
+    if (st) {
+      setUpdateStatus(st);
+    }
+    return st;
+  }, []);
+
+  const installUpdate = useCallback(async () => {
+    return (
+      (await window.companionApi?.installUpdate?.()) ?? {
+        ok: false,
+        message: 'Desktop bridge unavailable.',
+      }
+    );
+  }, []);
+
+  const exportDiagnostics = useCallback(async () => {
+    const api = window.companionApi;
+    if (!api?.exportDiagnostics) {
+      return { ok: false, error: 'Desktop bridge unavailable.' };
+    }
+    return api.exportDiagnostics();
+  }, []);
+
   const testNotificationSound = useCallback(async (effect?: CatSoundEffect) => {
     await window.companionApi?.testNotificationSound?.(effect);
   }, []);
@@ -1112,6 +1234,18 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       refreshTrackingDiagnostics,
       speechDiagnostics,
       refreshSpeechDiagnostics,
+      onboardingOpen,
+      openOnboarding,
+      closeOnboarding,
+      completeOnboarding,
+      setCrashReportingOptIn,
+      releaseMetadata,
+      updateStatus,
+      openExtensionFolder,
+      checkForUpdates,
+      downloadUpdate,
+      installUpdate,
+      exportDiagnostics,
     }),
     [
       activeSection,
@@ -1179,6 +1313,18 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       refreshTrackingDiagnostics,
       speechDiagnostics,
       refreshSpeechDiagnostics,
+      onboardingOpen,
+      openOnboarding,
+      closeOnboarding,
+      completeOnboarding,
+      setCrashReportingOptIn,
+      releaseMetadata,
+      updateStatus,
+      openExtensionFolder,
+      checkForUpdates,
+      downloadUpdate,
+      installUpdate,
+      exportDiagnostics,
     ]
   );
 

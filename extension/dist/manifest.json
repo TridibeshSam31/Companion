@@ -1,7 +1,8 @@
 {
   "manifest_version": 3,
   "name": "COMPANION Browser Companion",
-  "version": "0.2.0",
+  "version": "0.4.0",
+  "version_name": "0.4.0 Beta",
   "description": "Privacy-first browser domain tracking companion for the COMPANION desktop app. Sends normalized domain names only when active, focused, and enabled.",
   "incognito": "not_allowed",
   "permissions": [

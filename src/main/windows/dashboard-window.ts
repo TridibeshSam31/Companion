@@ -1,4 +1,7 @@
-import { BrowserWindow as ElectronBrowserWindow } from 'electron';
+import {
+  BrowserWindow as ElectronBrowserWindow,
+  type NativeImage,
+} from 'electron';
 import { IPC_CHANNELS } from '@shared/ipc';
 import type { NavSection } from '@shared/types';
 import { attachWindowSecurityGuards, getSecureWebPreferences } from './security';
@@ -7,6 +10,7 @@ export interface DashboardWindowOptions {
   preloadPath: string;
   rendererHtmlPath: string;
   devServerUrl?: string;
+  icon?: NativeImage | string;
   BrowserWindowCtor?: typeof ElectronBrowserWindow;
   onClosed?: () => void;
 }
@@ -54,6 +58,7 @@ export class DashboardWindowManager {
       title: 'COMPANION',
       backgroundColor: '#0b0c10',
       autoHideMenuBar: true,
+      icon: this.options.icon,
       show: false,
       webPreferences: getSecureWebPreferences(this.options.preloadPath),
     });

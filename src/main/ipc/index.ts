@@ -20,6 +20,7 @@ import {
   isValidLocalDateString,
   isValidMonitorSettingsUpdate,
   isValidNavSection,
+  isValidOnboardingInput,
   isValidPetMood,
   isValidPetMoveDelta,
   isValidRecommendationStatus,
@@ -37,6 +38,8 @@ import type {
   ActivityFilterOptions,
   AiSettings,
   AiSettingsUpdateInput,
+  AppReleaseMetadata,
+  AppUpdateStatus,
   CatNotification,
   CatNotificationType,
   CatSoundEffect,
@@ -45,9 +48,11 @@ import type {
   DailyReport,
   InsightsTrendFilter,
   NavSection,
+  OnboardingCompletionInput,
   PetMood,
   RecommendationStatus,
   ReportRecommendation,
+  SanitizedDiagnosticBundle,
   SpeechDiagnosticsSnapshot,
   TrackingDiagnosticsSnapshot,
   WeeklyReport,
@@ -139,6 +144,22 @@ export interface CompanionIpcController {
   auditionCatVoice?: (voiceId: CatVoiceId, voiceSpeed?: number) => Promise<void> | void;
   getTrackingDiagnostics?: () => TrackingDiagnosticsSnapshot | null;
   getSpeechDiagnostics?: () => SpeechDiagnosticsSnapshot | null;
+  // Phase 4 onboarding, release, updates & diagnostics
+  completeOnboarding?: (input?: OnboardingCompletionInput) => ActivityDashboardData;
+  setCrashReportingOptIn?: (optIn: boolean) => ActivityDashboardData;
+  getReleaseMetadata?: () => AppReleaseMetadata;
+  openExtensionFolder?: () => Promise<{ ok: boolean; path?: string; error?: string }>;
+  getUpdateStatus?: () => AppUpdateStatus | null;
+  checkForUpdates?: () => Promise<AppUpdateStatus | null>;
+  downloadUpdate?: () => Promise<AppUpdateStatus | null>;
+  installUpdate?: () => { ok: boolean; message: string };
+  getDiagnosticsBundle?: () => SanitizedDiagnosticBundle | null;
+  exportDiagnostics?: () => Promise<{
+    ok: boolean;
+    filePath?: string;
+    cancelled?: boolean;
+    error?: string;
+  }>;
 }
 
 export interface RegisterIpcOptions {
@@ -224,6 +245,16 @@ export function registerIpcHandlers(
     IPC_CHANNELS.AUDITION_CAT_VOICE,
     IPC_CHANNELS.GET_TRACKING_DIAGNOSTICS,
     IPC_CHANNELS.GET_SPEECH_DIAGNOSTICS,
+    IPC_CHANNELS.COMPLETE_ONBOARDING,
+    IPC_CHANNELS.SET_CRASH_REPORTING_OPT_IN,
+    IPC_CHANNELS.GET_RELEASE_METADATA,
+    IPC_CHANNELS.OPEN_EXTENSION_FOLDER,
+    IPC_CHANNELS.GET_UPDATE_STATUS,
+    IPC_CHANNELS.CHECK_FOR_UPDATES,
+    IPC_CHANNELS.DOWNLOAD_UPDATE,
+    IPC_CHANNELS.INSTALL_UPDATE,
+    IPC_CHANNELS.GET_DIAGNOSTICS_BUNDLE,
+    IPC_CHANNELS.EXPORT_DIAGNOSTICS,
   ];
 
   for (const channel of channelsToClean) {
@@ -835,5 +866,87 @@ export function registerIpcHandlers(
   ipcMainApi.handle(IPC_CHANNELS.GET_SPEECH_DIAGNOSTICS, (event) => {
     assertAuthorizedSender(event, isAllowedSender);
     return controller.getSpeechDiagnostics?.() ?? null;
+  });
+
+  ipcMainApi.handle(
+    IPC_CHANNELS.COMPLETE_ONBOARDING,
+    (event, input?: unknown) => {
+      assertAuthorizedSender(event, isAllowedSender);
+      if (input !== undefined && !isValidOnboardingInput(input)) {
+        throw new TypeError('Invalid onboarding input');
+      }
+      if (!controller.completeOnboarding) {
+        throw new Error('Onboarding handler unavailable');
+      }
+      return controller.completeOnboarding(input);
+    }
+  );
+
+  ipcMainApi.handle(
+    IPC_CHANNELS.SET_CRASH_REPORTING_OPT_IN,
+    (event, optIn: unknown) => {
+      assertAuthorizedSender(event, isAllowedSender);
+      if (!isValidBoolean(optIn)) {
+        throw new TypeError('Invalid boolean for crashReportingOptIn');
+      }
+      if (!controller.setCrashReportingOptIn) {
+        throw new Error('Diagnostics preference handler unavailable');
+      }
+      return controller.setCrashReportingOptIn(optIn);
+    }
+  );
+
+  ipcMainApi.handle(IPC_CHANNELS.GET_RELEASE_METADATA, (event) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (!controller.getReleaseMetadata) {
+      throw new Error('Release metadata unavailable');
+    }
+    return controller.getReleaseMetadata();
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.OPEN_EXTENSION_FOLDER, (event) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (!controller.openExtensionFolder) {
+      return { ok: false, error: 'Extension folder handler unavailable' };
+    }
+    return controller.openExtensionFolder();
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.GET_UPDATE_STATUS, (event) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    return controller.getUpdateStatus?.() ?? null;
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.CHECK_FOR_UPDATES, (event) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    return controller.checkForUpdates?.() ?? null;
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.DOWNLOAD_UPDATE, (event) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    return controller.downloadUpdate?.() ?? null;
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.INSTALL_UPDATE, (event) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    return (
+      controller.installUpdate?.() ?? {
+        ok: false,
+        message: 'Updater unavailable',
+      }
+    );
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.GET_DIAGNOSTICS_BUNDLE, (event) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    return controller.getDiagnosticsBundle?.() ?? null;
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.EXPORT_DIAGNOSTICS, (event) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (!controller.exportDiagnostics) {
+      return { ok: false, error: 'Diagnostics export unavailable' };
+    }
+    return controller.exportDiagnostics();
   });
 }

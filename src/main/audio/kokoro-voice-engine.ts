@@ -95,8 +95,16 @@ export class KokoroNeuralVoiceEngine {
   private instance: KokoroInstance | null = null;
   private loadingPromise: Promise<boolean> | null = null;
   private unavailableReason: string | null = null;
+  private cacheDir: string | null = null;
   private readonly cache = new Map<string, SynthesizedSpeechAudio>();
   private readonly maxCacheEntries = 24;
+
+  public setCacheDir(dir: string): void {
+    const trimmed = dir.trim();
+    if (trimmed) {
+      this.cacheDir = trimmed;
+    }
+  }
 
   public isReady(): boolean {
     return Boolean(this.instance);
@@ -116,6 +124,19 @@ export class KokoroNeuralVoiceEngine {
 
     this.loadingPromise = (async () => {
       try {
+        if (this.cacheDir) {
+          try {
+            const tfId = '@huggingface/transformers';
+            const tfMod = (await import(tfId)) as unknown as {
+              env?: { cacheDir?: string; allowLocalModels?: boolean };
+            };
+            if (tfMod.env) {
+              tfMod.env.cacheDir = this.cacheDir;
+            }
+          } catch {
+            // Non-fatal: continue with default transformers cache resolution if unavailable
+          }
+        }
         const moduleId = 'kokoro-js';
         const mod = (await import(moduleId)) as unknown as {
           KokoroTTS?: {

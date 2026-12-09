@@ -21,18 +21,29 @@ fn resolve_auth_config_path() -> Option<PathBuf> {
         }
     }
     if let Ok(appdata) = std::env::var("APPDATA") {
-        // Electron app.getPath('userData') uses APPDATA\<package name> ("companion")
-        let candidate = PathBuf::from(&appdata)
-            .join("companion")
-            .join("browser-ipc-auth.json");
-        if candidate.exists() {
-            return Some(candidate);
+        // Choose whichever active auth file was updated most recently so upgrades across
+        // %APPDATA%\companion and %APPDATA%\COMPANION connect cleanly without stale tokens.
+        let candidates = [
+            PathBuf::from(&appdata)
+                .join("companion")
+                .join("browser-ipc-auth.json"),
+            PathBuf::from(&appdata)
+                .join("COMPANION")
+                .join("browser-ipc-auth.json"),
+        ];
+        let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+        for path in candidates {
+            if path.exists() {
+                let mtime = fs::metadata(&path)
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                if best.as_ref().map_or(true, |(prev, _)| mtime >= *prev) {
+                    best = Some((mtime, path));
+                }
+            }
         }
-        let cap_candidate = PathBuf::from(&appdata)
-            .join("COMPANION")
-            .join("browser-ipc-auth.json");
-        if cap_candidate.exists() {
-            return Some(cap_candidate);
+        if let Some((_, chosen)) = best {
+            return Some(chosen);
         }
     }
     None

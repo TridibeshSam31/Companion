@@ -48,14 +48,26 @@ describe('Production Build Output & Security Verification', () => {
 
       const extManifest = JSON.parse(readFileSync(extManifestPath, 'utf-8')) as {
         manifest_version: number;
+        version: string;
+        version_name?: string;
         incognito: string;
         permissions: string[];
       };
       expect(extManifest.manifest_version).toBe(3);
+      expect(extManifest.version).toBe('0.4.0');
+      expect(extManifest.version_name).toBe('0.4.0 Beta');
       expect(extManifest.incognito).toBe('not_allowed');
       expect(extManifest.permissions).toEqual(
         expect.arrayContaining(['tabs', 'storage', 'nativeMessaging', 'idle']),
       );
+
+      const extZipPath = resolve(
+        rootDir,
+        `dist/extension/companion-chrome-extension-${extManifest.version}-beta.zip`
+      );
+      expect(existsSync(extZipPath)).toBe(true);
+      const zipBuf = readFileSync(extZipPath);
+      expect(zipBuf.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
 
       const preloadSource = readFileSync(preloadOut, 'utf-8');
       expect(preloadSource).toContain('companionApi');

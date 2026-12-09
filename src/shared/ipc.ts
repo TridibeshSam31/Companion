@@ -4,6 +4,8 @@ import type {
   ActivityFilterOptions,
   AiSettings,
   AiSettingsUpdateInput,
+  AppReleaseMetadata,
+  AppUpdateStatus,
   CatAudioCommand,
   CatNotification,
   CatNotificationType,
@@ -15,9 +17,11 @@ import type {
   DailyReport,
   InsightsTrendFilter,
   NavSection,
+  OnboardingCompletionInput,
   PetMood,
   RecommendationStatus,
   ReportRecommendation,
+  SanitizedDiagnosticBundle,
   SpeechDiagnosticsSnapshot,
   SpeechTriggerReason,
   TrackingDiagnosticsSnapshot,
@@ -87,6 +91,17 @@ export const IPC_CHANNELS = {
   AUDITION_CAT_VOICE: 'companion:audition-cat-voice',
   GET_TRACKING_DIAGNOSTICS: 'companion:get-tracking-diagnostics',
   GET_SPEECH_DIAGNOSTICS: 'companion:get-speech-diagnostics',
+  // Phase 4 onboarding, release, updates & diagnostics
+  COMPLETE_ONBOARDING: 'companion:complete-onboarding',
+  SET_CRASH_REPORTING_OPT_IN: 'companion:set-crash-reporting-opt-in',
+  GET_RELEASE_METADATA: 'companion:get-release-metadata',
+  OPEN_EXTENSION_FOLDER: 'companion:open-extension-folder',
+  GET_UPDATE_STATUS: 'companion:get-update-status',
+  CHECK_FOR_UPDATES: 'companion:check-for-updates',
+  DOWNLOAD_UPDATE: 'companion:download-update',
+  INSTALL_UPDATE: 'companion:install-update',
+  GET_DIAGNOSTICS_BUNDLE: 'companion:get-diagnostics-bundle',
+  EXPORT_DIAGNOSTICS: 'companion:export-diagnostics',
   // Main -> Renderer push channels
   APP_STATE_CHANGED: 'companion:app-state-changed',
   DASHBOARD_NAVIGATE_EVENT: 'companion:dashboard-navigate',
@@ -95,6 +110,7 @@ export const IPC_CHANNELS = {
   DAILY_REPORT_UPDATED: 'companion:daily-report-updated',
   CAT_AUDIO_COMMAND: 'companion:cat-audio-command',
   CAT_SPEECH_EVENT: 'companion:cat-speech-event',
+  UPDATE_STATUS_CHANGED: 'companion:update-status-changed',
 } as const;
 
 export const VALID_NAV_SECTIONS: readonly NavSection[] = [
@@ -428,6 +444,34 @@ export function isValidSpeechTriggerReason(
   );
 }
 
+export function isValidOnboardingInput(
+  value: unknown
+): value is OnboardingCompletionInput {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const c = value as Record<string, unknown>;
+  if (
+    c.trackingEnabled !== undefined &&
+    typeof c.trackingEnabled !== 'boolean'
+  ) {
+    return false;
+  }
+  if (
+    c.browserTrackingEnabled !== undefined &&
+    typeof c.browserTrackingEnabled !== 'boolean'
+  ) {
+    return false;
+  }
+  if (
+    c.crashReportingOptIn !== undefined &&
+    typeof c.crashReportingOptIn !== 'boolean'
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function isValidCatNotificationType(
   value: unknown
 ): value is CatNotificationType {
@@ -652,6 +696,23 @@ export interface CompanionBridgeApi {
   auditionCatVoice?: (voiceId: CatVoiceId, voiceSpeed?: number) => Promise<void>;
   getTrackingDiagnostics?: () => Promise<TrackingDiagnosticsSnapshot | null>;
   getSpeechDiagnostics?: () => Promise<SpeechDiagnosticsSnapshot | null>;
+  // Phase 4 methods
+  completeOnboarding?: (input?: OnboardingCompletionInput) => Promise<ActivityDashboardData>;
+  setCrashReportingOptIn?: (optIn: boolean) => Promise<ActivityDashboardData>;
+  getReleaseMetadata?: () => Promise<AppReleaseMetadata | null>;
+  openExtensionFolder?: () => Promise<{ ok: boolean; path?: string; error?: string }>;
+  getUpdateStatus?: () => Promise<AppUpdateStatus | null>;
+  checkForUpdates?: () => Promise<AppUpdateStatus | null>;
+  downloadUpdate?: () => Promise<AppUpdateStatus | null>;
+  installUpdate?: () => Promise<{ ok: boolean; message: string }>;
+  getDiagnosticsBundle?: () => Promise<SanitizedDiagnosticBundle | null>;
+  exportDiagnostics?: () => Promise<{
+    ok: boolean;
+    filePath?: string;
+    cancelled?: boolean;
+    error?: string;
+  }>;
+  onUpdateStatusChanged?: (listener: (status: AppUpdateStatus) => void) => () => void;
   onAppStateChanged: (
     listener: (snapshot: CompanionAppStateSnapshot) => void
   ) => () => void;

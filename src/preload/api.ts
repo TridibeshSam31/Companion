@@ -17,6 +17,7 @@ import {
   isValidLocalDateString,
   isValidMonitorSettingsUpdate,
   isValidNavSection,
+  isValidOnboardingInput,
   isValidPetMood,
   isValidPetMoveDelta,
   isValidRecommendationStatus,
@@ -35,6 +36,7 @@ import type {
   ActivityDashboardData,
   ActivityFilterOptions,
   AiSettingsUpdateInput,
+  AppUpdateStatus,
   CatAudioCommand,
   CatNotificationType,
   CatSoundEffect,
@@ -44,6 +46,7 @@ import type {
   DailyReport,
   InsightsTrendFilter,
   NavSection,
+  OnboardingCompletionInput,
   PetMood,
   RecommendationStatus,
 } from '@shared/types';
@@ -381,6 +384,35 @@ export function createCompanionBridgeApi(
 
     getTrackingDiagnostics: () => ipc.invoke(IPC_CHANNELS.GET_TRACKING_DIAGNOSTICS),
     getSpeechDiagnostics: () => ipc.invoke(IPC_CHANNELS.GET_SPEECH_DIAGNOSTICS),
+    completeOnboarding: (input?: OnboardingCompletionInput) => {
+      if (input !== undefined && !isValidOnboardingInput(input)) {
+        return Promise.reject(new TypeError('Invalid onboarding input'));
+      }
+      return ipc.invoke(IPC_CHANNELS.COMPLETE_ONBOARDING, input);
+    },
+    setCrashReportingOptIn: (optIn: boolean) => {
+      if (!isValidBoolean(optIn)) {
+        return Promise.reject(new TypeError('Invalid boolean for crashReportingOptIn'));
+      }
+      return ipc.invoke(IPC_CHANNELS.SET_CRASH_REPORTING_OPT_IN, optIn);
+    },
+    getReleaseMetadata: () => ipc.invoke(IPC_CHANNELS.GET_RELEASE_METADATA),
+    openExtensionFolder: () => ipc.invoke(IPC_CHANNELS.OPEN_EXTENSION_FOLDER),
+    getUpdateStatus: () => ipc.invoke(IPC_CHANNELS.GET_UPDATE_STATUS),
+    checkForUpdates: () => ipc.invoke(IPC_CHANNELS.CHECK_FOR_UPDATES),
+    downloadUpdate: () => ipc.invoke(IPC_CHANNELS.DOWNLOAD_UPDATE),
+    installUpdate: () => ipc.invoke(IPC_CHANNELS.INSTALL_UPDATE),
+    getDiagnosticsBundle: () => ipc.invoke(IPC_CHANNELS.GET_DIAGNOSTICS_BUNDLE),
+    exportDiagnostics: () => ipc.invoke(IPC_CHANNELS.EXPORT_DIAGNOSTICS),
+    onUpdateStatusChanged: (listener: (status: AppUpdateStatus) => void) => {
+      const wrapped = (_event: IpcRendererEvent, status: AppUpdateStatus) => {
+        listener(status);
+      };
+      ipc.on(IPC_CHANNELS.UPDATE_STATUS_CHANGED, wrapped);
+      return () => {
+        ipc.removeListener(IPC_CHANNELS.UPDATE_STATUS_CHANGED, wrapped);
+      };
+    },
 
     onAppStateChanged: (listener: (snapshot: CompanionAppStateSnapshot) => void) => {
       const wrapped = (

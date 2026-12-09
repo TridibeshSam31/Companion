@@ -307,4 +307,12 @@ export const DATABASE_MIGRATIONS: readonly Migration[] = [
       `ALTER TABLE user_settings ADD COLUMN return_greeting_enabled INTEGER NOT NULL DEFAULT 0;`,
     ],
   },
+  {
+    version: 8,
+    name: 'phase4_onboarding_and_crash_optin',
+    statements: [
+      `ALTER TABLE user_settings ADD COLUMN onboarding_completed INTEGER NOT NULL DEFAULT 0;`,
+      `ALTER TABLE user_settings ADD COLUMN crash_reporting_opt_in INTEGER NOT NULL DEFAULT 0;`,
+    ],
+  },
 ] as const;

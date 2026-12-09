@@ -123,8 +123,7 @@ export class BrowserAndSapiVoiceProvider implements VoiceSynthesisProvider {
       this.activeUnsubSpeech = null;
     }
     if (typeof window !== 'undefined' && typeof window.speechSynthesis !== 'undefined') {
-      this.activeSapiInFlight = true;
-    try {
+      try {
         window.speechSynthesis.cancel();
       } catch {
         // Ignore headless SpeechSynthesis errors
@@ -284,8 +283,7 @@ export class BrowserAndSapiVoiceProvider implements VoiceSynthesisProvider {
       // Fail fast (~1.2s) if Chromium's speech dispatcher silently stalls without firing onstart.
       const startWatchdog = setTimeout(() => {
         if (!started) {
-          this.activeSapiInFlight = true;
-    try {
+          try {
             synth.cancel();
           } catch {
             // Ignore
@@ -296,8 +294,7 @@ export class BrowserAndSapiVoiceProvider implements VoiceSynthesisProvider {
 
       const maxDurationGuard = setTimeout(() => finish(false), 18_000);
 
-      this.activeSapiInFlight = true;
-    try {
+      try {
         const utterance = new SpeechSynthesisUtterance(text);
         if (selectedVoice) {
           utterance.voice = selectedVoice;
@@ -335,8 +332,7 @@ export class BundledAndWebAudioPlayer implements SoundEffectPlayer {
 
   public stop(): void {
     if (this.activeAudio) {
-      this.activeSapiInFlight = true;
-    try {
+      try {
         this.activeAudio.pause();
         this.activeAudio.currentTime = 0;
       } catch {
@@ -353,8 +349,7 @@ export class BundledAndWebAudioPlayer implements SoundEffectPlayer {
     const clampedVol = Math.max(0, Math.min(1, volume));
 
     if (typeof Audio !== 'undefined') {
-      this.activeSapiInFlight = true;
-    try {
+      try {
         this.stop();
         const url = SOUND_ASSET_MAP[effect];
         const audio = new Audio(url);
@@ -384,7 +379,6 @@ export class BundledAndWebAudioPlayer implements SoundEffectPlayer {
     if (!Ctor) {
       return false;
     }
-    this.activeSapiInFlight = true;
     try {
       this.audioCtx ??= new Ctor();
       const ctx = this.audioCtx;
@@ -470,8 +464,7 @@ export class SoundService {
       this.activeEnvelopeTimer = null;
     }
     if (this.activeSpeechAudio) {
-      this.activeSapiInFlight = true;
-    try {
+      try {
         this.activeSpeechAudio.pause();
         this.activeSpeechAudio.currentTime = 0;
       } catch {
@@ -540,8 +533,7 @@ export class SoundService {
         resolve(ok);
       };
 
-      this.activeSapiInFlight = true;
-    try {
+      try {
         const audio = new Audio(params.wavDataUrl);
         audio.volume = Math.max(0, Math.min(1, this.settings.voiceVolume));
         this.activeSpeechAudio = audio;
@@ -589,7 +581,6 @@ export class SoundService {
     ) {
       return false;
     }
-    this.activeSapiInFlight = true;
     try {
       return await this.sfxPlayer.playEffect(
         effect,
@@ -625,7 +616,6 @@ export class SoundService {
 
     this.speechSessionToken += 1;
     const mySpeechToken = this.speechSessionToken;
-    this.activeSapiInFlight = true;
     try {
       return await this.voiceProvider.speak(
         text,

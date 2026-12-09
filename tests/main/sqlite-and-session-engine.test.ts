@@ -17,7 +17,7 @@ describe('SQLite Persistence, Migrations & Crash Recovery', () => {
     try {
       const db1 = new CompanionSqliteDatabase(dbPath);
       await db1.initialize();
-      expect(db1.getAppliedMigrationVersions()).toEqual([1, 2, 3, 4, 5, 6, 7]);
+      expect(db1.getAppliedMigrationVersions()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
       expect(db1.runMigrations()).toEqual([]);
 
       db1.updateUserSettings({

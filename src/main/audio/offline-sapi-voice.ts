@@ -206,6 +206,11 @@ export class OfflineWindowsSapiVoice {
   private externalListener: ((event: CatSpeechLifecycleEvent) => void) | null = null;
   private lastKnownExternalFullscreen = false;
   private disposed = false;
+  private readonly silent: boolean;
+
+  constructor(options: { silent?: boolean } = {}) {
+    this.silent = Boolean(options.silent);
+  }
 
   public setEventListener(
     listener: ((event: CatSpeechLifecycleEvent) => void) | null
@@ -237,7 +242,7 @@ export class OfflineWindowsSapiVoice {
         resolve(ok);
       };
 
-      const guard = setTimeout(() => finishWarmup(false), 6000);
+      const guard = setTimeout(() => finishWarmup(false), 12000);
       guard.unref?.();
 
       try {
@@ -447,8 +452,10 @@ export class OfflineWindowsSapiVoice {
       return false;
     }
 
-    const clampedVol = Math.max(0, Math.min(100, Math.round(volumeZeroToOne * 100)));
-    if (clampedVol === 0) {
+    const clampedVol = this.silent
+      ? 0
+      : Math.max(0, Math.min(100, Math.round(volumeZeroToOne * 100)));
+    if (clampedVol === 0 && !this.silent) {
       return false;
     }
 

@@ -21,6 +21,7 @@ export async function buildElectron() {
       target: 'node20',
       external: [
         'electron',
+        'electron-updater',
         'kokoro-js',
         '@huggingface/transformers',
         'onnxruntime-node',
@@ -41,6 +42,7 @@ export async function buildElectron() {
       target: 'node20',
       external: [
         'electron',
+        'electron-updater',
         'kokoro-js',
         '@huggingface/transformers',
         'onnxruntime-node',

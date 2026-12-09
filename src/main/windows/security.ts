@@ -1,4 +1,4 @@
-import type { BrowserWindow, WebPreferences } from 'electron';
+import { shell, type BrowserWindow, type WebPreferences } from 'electron';
 
 export function getSecureWebPreferences(
   preloadPath: string,
@@ -29,6 +29,23 @@ export function isAllowedNavigationUrl(
   } catch {
     return false;
   }
+}
+
+export function isAllowedExternalUrl(targetUrl: string): boolean {
+  try {
+    const parsed = new URL(targetUrl);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export async function openSafeExternalUrl(targetUrl: string): Promise<boolean> {
+  if (!isAllowedExternalUrl(targetUrl)) {
+    return false;
+  }
+  await shell.openExternal(targetUrl);
+  return true;
 }
 
 export function attachWindowSecurityGuards(

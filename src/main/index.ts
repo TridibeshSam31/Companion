@@ -1,4 +1,5 @@
-import { Notification, app, Menu, session } from 'electron';
+import { Notification, app, dialog, Menu, session, shell } from 'electron';
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   IPC_CHANNELS,
@@ -40,6 +41,7 @@ import {
 } from './browser/native-host-registration';
 import { ReportsRepository } from './database/reports-repository';
 import { CompanionSqliteDatabase } from './database/sqlite-database';
+import { DiagnosticsManager } from './diagnostics/diagnostics-manager';
 import { registerIpcHandlers, type CompanionIpcController } from './ipc';
 import {
   ActivityMonitorService,
@@ -69,6 +71,7 @@ import {
   shiftLocalDateKey,
 } from './services/analytics/time-normalization.service';
 import { DailyReviewSchedulerService } from './services/review/daily-review-scheduler.service';
+import { UpdateService } from './services/update/update-service';
 import { TrayManager } from './tray/tray-manager';
 import { BubbleWindowManager } from './windows/bubble-window';
 import { DashboardWindowManager } from './windows/dashboard-window';
@@ -85,6 +88,12 @@ const rendererIndexPath = resolve(__dirname, '../renderer/index.html');
 const rendererPetPath = resolve(__dirname, '../renderer/pet.html');
 const rendererBubblePath = resolve(__dirname, '../renderer/bubble.html');
 const appRootDir = resolve(__dirname, '../..');
+
+// Preserve %APPDATA%\companion across dev and packaged ("COMPANION") builds so user SQLite
+// databases and Native Messaging configs survive updates unless --user-data-dir is overridden.
+if (!app.commandLine.hasSwitch('user-data-dir')) {
+  app.setPath('userData', join(app.getPath('appData'), 'companion'));
+}
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
@@ -117,6 +126,10 @@ let trayManager: TrayManager | null = null;
 let petManager: PetWindowManager | null = null;
 let bubbleManager: BubbleWindowManager | null = null;
 let dashboardManager: DashboardWindowManager | null = null;
+let diagnosticsManager: DiagnosticsManager | null = null;
+let updateService: UpdateService | null = null;
+let updateCheckTimer: NodeJS.Timeout | null = null;
+let currentDbPath = '';
 let isCatTalking = false;
 let speechPulse = 0;
 let lastAudioEngineUsed:
@@ -445,6 +458,10 @@ function presentCatNotification(
     bubbleManager?.show(petWin.getBounds());
   }
 
+  if (updateCheckTimer) {
+    clearTimeout(updateCheckTimer);
+    updateCheckTimer = null;
+  }
   if (bubbleExpiryTimer) {
     clearTimeout(bubbleExpiryTimer);
     bubbleExpiryTimer = null;
@@ -945,6 +962,104 @@ const controller: CompanionIpcController = {
   getSpeechDiagnostics: () => {
     return dialogueManager.getDiagnosticsSnapshot();
   },
+  completeOnboarding: (input) => {
+    if (!db || !activityService) {
+      throw new Error('Database is not initialized');
+    }
+    const updates: Parameters<CompanionSqliteDatabase['updateUserSettings']>[0] = {
+      onboardingCompleted: true,
+    };
+    if (typeof input?.trackingEnabled === 'boolean') {
+      updates.trackingEnabled = input.trackingEnabled;
+    }
+    if (typeof input?.browserTrackingEnabled === 'boolean') {
+      updates.browserTrackingEnabled = input.browserTrackingEnabled;
+    }
+    if (typeof input?.crashReportingOptIn === 'boolean') {
+      updates.crashReportingOptIn = input.crashReportingOptIn;
+    }
+    db.updateUserSettings(updates);
+    if (input?.trackingEnabled === false && isTrackingActive()) {
+      activityService.pause();
+    } else if (input?.trackingEnabled === true && !isTrackingActive()) {
+      activityService.resume();
+    }
+    const data = activityService.getDashboardData();
+    broadcastActivityData(data);
+    return data;
+  },
+  setCrashReportingOptIn: (optIn: boolean) => {
+    if (!db || !activityService) {
+      throw new Error('Database is not initialized');
+    }
+    db.updateUserSettings({ crashReportingOptIn: optIn });
+    const data = activityService.getDashboardData();
+    broadcastActivityData(data);
+    return data;
+  },
+  getReleaseMetadata: () => {
+    const userDataDir = app.getPath('userData');
+    const paths = resolveExtensionResourcePaths();
+    return {
+      version: app.getVersion(),
+      isPackaged: app.isPackaged,
+      userDataDir,
+      databasePath: currentDbPath || join(userDataDir, 'companion.db'),
+      extensionResourcePath: paths.extensionResourcePath,
+      extensionPackagePath: paths.extensionPackagePath,
+      nativeHostBinaryPath: resolveNativeHostBinaryPath(appRootDir),
+    };
+  },
+  openExtensionFolder: async () => {
+    const { extensionResourcePath } = resolveExtensionResourcePaths();
+    if (!existsSync(extensionResourcePath)) {
+      return {
+        ok: false,
+        error: `Extension folder not found at ${extensionResourcePath}`,
+      };
+    }
+    const errMsg = await shell.openPath(extensionResourcePath);
+    if (errMsg) {
+      return { ok: false, error: errMsg };
+    }
+    return { ok: true, path: extensionResourcePath };
+  },
+  getUpdateStatus: () => updateService?.getStatus() ?? null,
+  checkForUpdates: async () => (updateService ? updateService.checkForUpdates() : null),
+  downloadUpdate: async () => (updateService ? updateService.downloadUpdate() : null),
+  installUpdate: () =>
+    updateService?.installAndRestart() ?? {
+      ok: false,
+      message: 'Update service is not initialized.',
+    },
+  getDiagnosticsBundle: () => buildCurrentDiagnosticsBundle(),
+  exportDiagnostics: async () => {
+    const bundle = buildCurrentDiagnosticsBundle();
+    if (!bundle) {
+      return { ok: false, error: 'Diagnostics manager is not initialized.' };
+    }
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const parentWin = dashboardManager?.getWindow();
+    const saveOpts = {
+      title: 'Export Sanitized COMPANION Diagnostics',
+      defaultPath: join(app.getPath('documents'), `companion-diagnostics-${dateStamp}.json`),
+      filters: [{ name: 'JSON Diagnostics', extensions: ['json'] }],
+    };
+    const result = parentWin
+      ? await dialog.showSaveDialog(parentWin, saveOpts)
+      : await dialog.showSaveDialog(saveOpts);
+    if (result.canceled || !result.filePath) {
+      return { ok: false, cancelled: true };
+    }
+    try {
+      writeFileSync(result.filePath, JSON.stringify(bundle, null, 2), 'utf8');
+      diagnosticsManager?.log('info', 'diagnostics', `Exported diagnostic bundle.`);
+      return { ok: true, filePath: result.filePath };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, error: msg };
+    }
+  },
   testNotificationSound: (effect?: CatSoundEffect) => {
     petManager?.show();
     sendCatAudioCommand({
@@ -1086,6 +1201,74 @@ const controller: CompanionIpcController = {
   },
 };
 
+function resolveExtensionResourcePaths(): {
+  extensionResourcePath: string;
+  extensionPackagePath: string | null;
+} {
+  const packagedExt =
+    app.isPackaged && typeof process.resourcesPath === 'string'
+      ? join(process.resourcesPath, 'extension')
+      : '';
+  const extensionResourcePath =
+    packagedExt && existsSync(packagedExt)
+      ? packagedExt
+      : join(appRootDir, 'extension/dist');
+
+  const packageDir =
+    app.isPackaged && typeof process.resourcesPath === 'string'
+      ? join(process.resourcesPath, 'extension-package')
+      : join(appRootDir, 'dist/extension');
+
+  let extensionPackagePath: string | null = null;
+  if (existsSync(packageDir)) {
+    const zipMatch = readdirSync(packageDir).find(
+      (f) => f.startsWith('companion-chrome-extension-') && f.endsWith('.zip')
+    );
+    if (zipMatch) {
+      extensionPackagePath = join(packageDir, zipMatch);
+    }
+  }
+  return { extensionResourcePath, extensionPackagePath };
+}
+
+function resolveDashboardIconPath(): string | undefined {
+  const candidates = [
+    join(appRootDir, 'build/icon.png'),
+    join(appRootDir, 'build/icon.ico'),
+  ];
+  return candidates.find((p) => existsSync(p));
+}
+
+function buildCurrentDiagnosticsBundle() {
+  if (!diagnosticsManager) {
+    return null;
+  }
+  const settings = db?.getUserSettings();
+  const persist = db?.getPersistenceStatus();
+  const trackDiag = activityService?.getTrackingDiagnostics();
+  return diagnosticsManager.buildSanitizedBundle({
+    monitoringStatus: activityService?.getMonitoringStatus() ?? 'starting',
+    databaseInitialized: Boolean(db),
+    lastPersistAt: persist?.lastPersistAt ?? null,
+    lastPersistError: persist?.lastPersistError ?? null,
+    extensionStatus: activityService?.getBrowserConnectionStatus() ?? 'disconnected',
+    lastHeartbeatAt: trackDiag?.lastHeartbeatAt ?? null,
+    updateStatus: updateService?.getStatus() ?? {
+      status: 'unconfigured',
+      currentVersion: app.getVersion(),
+      availableVersion: null,
+      releaseDate: null,
+      progressPercent: null,
+      downloadedVersion: null,
+      message: 'Update service unavailable',
+      isConfigured: false,
+      feedUrl: null,
+      lastCheckedAt: null,
+    },
+    crashReportingOptIn: settings?.crashReportingOptIn ?? false,
+  });
+}
+
 function installSecurityHeaders(): void {
   const csp = buildContentSecurityPolicy(devServerUrl);
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
@@ -1103,6 +1286,32 @@ async function initializeCompanionApp(): Promise<void> {
 
   const userDataDir = app.getPath('userData');
   const dbPath = join(userDataDir, 'companion.db');
+  currentDbPath = dbPath;
+
+  diagnosticsManager = new DiagnosticsManager({
+    userDataDir,
+    appVersion: app.getVersion(),
+    isPackaged: app.isPackaged,
+  });
+  diagnosticsManager.log('info', 'lifecycle', `Starting COMPANION v${app.getVersion()}`);
+
+  process.on('uncaughtException', (err) => {
+    diagnosticsManager?.recordUnhandledError('main.uncaughtException', err);
+  });
+  process.on('unhandledRejection', (reason) => {
+    diagnosticsManager?.recordUnhandledError('main.unhandledRejection', reason);
+  });
+  app.on('render-process-gone', (_evt, _wc, details) => {
+    diagnosticsManager?.log('error', 'renderer', `render-process-gone: ${details.reason}`);
+  });
+  app.on('child-process-gone', (_evt, details) => {
+    diagnosticsManager?.log(
+      'error',
+      'child-process',
+      `child-process-gone (${details.type}): ${details.reason}`
+    );
+  });
+
   const nativeManifestPath = join(
     userDataDir,
     'native-messaging',
@@ -1121,6 +1330,25 @@ async function initializeCompanionApp(): Promise<void> {
   reportsRepo = new ReportsRepository(db);
   catNotificationManager = new CatNotificationManager(db);
 
+  updateService = new UpdateService({
+    currentVersion: app.getVersion(),
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    userDataDir,
+    databasePath: dbPath,
+    prepareForRestart: () => {
+      performGracefulShutdown();
+      db?.close();
+    },
+    onStatusChanged: (status) => {
+      const dash = dashboardManager?.getWindow();
+      if (dash && !dash.isDestroyed()) {
+        dash.webContents.send(IPC_CHANNELS.UPDATE_STATUS_CHANGED, status);
+      }
+    },
+    onLogError: (msg) => diagnosticsManager?.log('error', 'updater', msg),
+  });
+
   sapiVoice.setEventListener((speechEvent) => {
     const petWin = petManager?.getWindow();
     if (petWin && !petWin.isDestroyed()) {
@@ -1138,6 +1366,7 @@ async function initializeCompanionApp(): Promise<void> {
     }
   });
   void sapiVoice.warmUp();
+  kokoroVoiceEngine.setCacheDir(join(userDataDir, 'models', 'kokoro'));
   void kokoroVoiceEngine.warmUp().then((ready) => {
     if (ready) {
       lastAudioEngineUsed = 'kokoro_neural';
@@ -1329,6 +1558,7 @@ async function initializeCompanionApp(): Promise<void> {
     preloadPath,
     rendererHtmlPath: rendererIndexPath,
     devServerUrl,
+    icon: resolveDashboardIconPath(),
   });
 
   trayManager = new TrayManager({
@@ -1371,11 +1601,19 @@ async function initializeCompanionApp(): Promise<void> {
   await activityService.start();
   reviewSchedulerService.start();
 
-  // Only auto-open Dashboard if startup greeting is disabled or suppressed by cooldown;
-  // during startup greeting, the floating Cat greets calmly without opening Dashboard or stealing focus.
+  // Open Dashboard immediately on first run (for onboarding) or if startup greeting is suppressed;
+  // during routine startup greeting, the floating Cat greets calmly without opening Dashboard or stealing focus.
+  const needsOnboarding = !initialSettings.onboardingCompleted;
   const canGreetNow = catNotificationManager.shouldTriggerStartupGreeting(initialSettings);
-  if (!canGreetNow) {
+  if (needsOnboarding || !canGreetNow) {
     dashboardManager.openOrFocus('overview');
+  }
+
+  if (updateService.getStatus().isConfigured) {
+    updateCheckTimer = setTimeout(() => {
+      void updateService?.checkForUpdates();
+    }, 15_000);
+    updateCheckTimer.unref?.();
   }
 
   broadcastAppState();
@@ -1435,6 +1673,10 @@ function performGracefulShutdown(): void {
     }
   }
 
+  if (updateCheckTimer) {
+    clearTimeout(updateCheckTimer);
+    updateCheckTimer = null;
+  }
   if (bubbleExpiryTimer) {
     clearTimeout(bubbleExpiryTimer);
     bubbleExpiryTimer = null;
