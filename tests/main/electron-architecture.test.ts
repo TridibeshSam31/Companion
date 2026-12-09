@@ -290,12 +290,12 @@ describe('Tray Manager & Actions', () => {
     expect(actions.openSettings).toHaveBeenCalledTimes(1);
     expect(actions.quit).toHaveBeenCalledTimes(1);
 
-    const createFromBitmap = vi.fn(() => ({ isMockIcon: true }));
-    createCompanionTrayIcon({ createFromBitmap } as never);
-    expect(createFromBitmap).toHaveBeenCalledWith(expect.any(Buffer), {
-      width: 16,
-      height: 16,
-    });
+    const createFromBuffer = vi.fn(() => ({ isMockIcon: true }));
+    createCompanionTrayIcon({ createFromBuffer } as never);
+    const pngArg = (createFromBuffer.mock.calls[0] as unknown[] | undefined)?.[0];
+    expect(Buffer.isBuffer(pngArg)).toBe(true);
+    // PNG magic bytes: 89 50 4E 47
+    expect((pngArg as Buffer).subarray(0, 4)).toEqual(Buffer.from([137, 80, 78, 71]));
 
     const trayInstance = {
       setToolTip: vi.fn(),
@@ -307,7 +307,7 @@ describe('Tray Manager & Actions', () => {
     const trayManager = new TrayManager(actions, {
       TrayCtor: vi.fn(() => trayInstance) as never,
       MenuApi: { buildFromTemplate: vi.fn((t) => t as never) },
-      nativeImageApi: { createFromBitmap } as never,
+      nativeImageApi: { createFromBuffer } as never,
     });
 
     trayManager.init(false);
