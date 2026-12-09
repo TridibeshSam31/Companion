@@ -11,6 +11,7 @@ import {
   isValidCatNotificationType,
   isValidCatSoundEffect,
   isValidCatSoundSettingsUpdate,
+  isValidCatVoiceId,
   isValidClassificationUpdate,
   isValidDomainRuleInput,
   isValidGoalCreateInput,
@@ -39,6 +40,7 @@ import type {
   CatNotification,
   CatNotificationType,
   CatSoundEffect,
+  CatVoiceId,
   CompanionAppStateSnapshot,
   DailyReport,
   InsightsTrendFilter,
@@ -46,6 +48,8 @@ import type {
   PetMood,
   RecommendationStatus,
   ReportRecommendation,
+  SpeechDiagnosticsSnapshot,
+  TrackingDiagnosticsSnapshot,
   WeeklyReport,
 } from '@shared/types';
 import { isValidChromeExtensionId } from '../browser/native-host-registration';
@@ -123,11 +127,18 @@ export interface CompanionIpcController {
   testCatVoice?: (text?: string) => void;
   testNotificationSound?: (effect?: CatSoundEffect) => void;
   reportCatTalkingState?: (talking: boolean) => void;
-  speakOfflineFallback?: (text: string, volume: number) => Promise<boolean>;
+  speakOfflineFallback?: (
+    text: string,
+    volume: number,
+    meta?: { requestId?: string; lifecycleGenerationId?: number }
+  ) => Promise<boolean>;
   stopOfflineSpeech?: () => void;
   notifyPetReady?: () => void;
   catInteracted?: () => CompanionAppStateSnapshot;
   previewStartupGreeting?: () => CatNotification | null;
+  auditionCatVoice?: (voiceId: CatVoiceId, voiceSpeed?: number) => Promise<void> | void;
+  getTrackingDiagnostics?: () => TrackingDiagnosticsSnapshot | null;
+  getSpeechDiagnostics?: () => SpeechDiagnosticsSnapshot | null;
 }
 
 export interface RegisterIpcOptions {
@@ -186,6 +197,33 @@ export function registerIpcHandlers(
     IPC_CHANNELS.DELETE_GOAL,
     IPC_CHANNELS.SET_GOAL_MAPPINGS,
     IPC_CHANNELS.REGISTER_NATIVE_HOST,
+    IPC_CHANNELS.GENERATE_DAILY_REPORT,
+    IPC_CHANNELS.GET_DAILY_REPORTS,
+    IPC_CHANNELS.GET_DAILY_REPORT,
+    IPC_CHANNELS.GENERATE_WEEKLY_REPORT,
+    IPC_CHANNELS.GET_WEEKLY_REPORTS,
+    IPC_CHANNELS.UPDATE_RECOMMENDATION_STATUS,
+    IPC_CHANNELS.GET_AI_SETTINGS,
+    IPC_CHANNELS.UPDATE_AI_SETTINGS,
+    IPC_CHANNELS.SET_AI_API_KEY,
+    IPC_CHANNELS.CLEAR_AI_API_KEY,
+    IPC_CHANNELS.DELETE_AI_REPORTS,
+    IPC_CHANNELS.UPDATE_REVIEW_TIME,
+    IPC_CHANNELS.ACT_ON_NOTIFICATION,
+    IPC_CHANNELS.DISMISS_CAT_NOTIFICATION,
+    IPC_CHANNELS.TRIGGER_CAT_NOTIFICATION,
+    IPC_CHANNELS.UPDATE_CAT_SOUND_SETTINGS,
+    IPC_CHANNELS.TEST_CAT_VOICE,
+    IPC_CHANNELS.TEST_NOTIFICATION_SOUND,
+    IPC_CHANNELS.REPORT_CAT_TALKING_STATE,
+    IPC_CHANNELS.SPEAK_OFFLINE_FALLBACK,
+    IPC_CHANNELS.STOP_OFFLINE_SPEECH,
+    IPC_CHANNELS.NOTIFY_PET_READY,
+    IPC_CHANNELS.CAT_INTERACTED,
+    IPC_CHANNELS.PREVIEW_STARTUP_GREETING,
+    IPC_CHANNELS.AUDITION_CAT_VOICE,
+    IPC_CHANNELS.GET_TRACKING_DIAGNOSTICS,
+    IPC_CHANNELS.GET_SPEECH_DIAGNOSTICS,
   ];
 
   for (const channel of channelsToClean) {
@@ -701,7 +739,7 @@ export function registerIpcHandlers(
 
   ipcMainApi.handle(
     IPC_CHANNELS.SPEAK_OFFLINE_FALLBACK,
-    (event, text: unknown, volume: unknown) => {
+    (event, text: unknown, volume: unknown, meta?: unknown) => {
       assertAuthorizedSender(event, isAllowedSender);
       if (
         typeof text !== 'string' ||
@@ -713,10 +751,33 @@ export function registerIpcHandlers(
       ) {
         throw new TypeError('Invalid offline speech fallback arguments');
       }
+      let normalizedMeta:
+        | { requestId?: string; lifecycleGenerationId?: number }
+        | undefined;
+      if (meta !== undefined) {
+        if (typeof meta !== 'object' || meta === null) {
+          throw new TypeError('Invalid offline speech metadata');
+        }
+        const raw = meta as Record<string, unknown>;
+        if (raw.requestId !== undefined && typeof raw.requestId !== 'string') {
+          throw new TypeError('Invalid speech requestId');
+        }
+        if (
+          raw.lifecycleGenerationId !== undefined &&
+          (typeof raw.lifecycleGenerationId !== 'number' ||
+            !Number.isFinite(raw.lifecycleGenerationId))
+        ) {
+          throw new TypeError('Invalid lifecycleGenerationId');
+        }
+        normalizedMeta = {
+          requestId: raw.requestId,
+          lifecycleGenerationId: raw.lifecycleGenerationId,
+        };
+      }
       if (!controller.speakOfflineFallback) {
         return false;
       }
-      return controller.speakOfflineFallback(text, volume);
+      return controller.speakOfflineFallback(text, volume, normalizedMeta);
     }
   );
 
@@ -744,5 +805,35 @@ export function registerIpcHandlers(
       throw new Error('Startup greeting preview unavailable');
     }
     return controller.previewStartupGreeting();
+  });
+
+  ipcMainApi.handle(
+    IPC_CHANNELS.AUDITION_CAT_VOICE,
+    (event, voiceId: unknown, voiceSpeed?: unknown) => {
+      assertAuthorizedSender(event, isAllowedSender);
+      if (!isValidCatVoiceId(voiceId)) {
+        throw new TypeError('Invalid voiceId');
+      }
+      if (
+        voiceSpeed !== undefined &&
+        (typeof voiceSpeed !== 'number' ||
+          !Number.isFinite(voiceSpeed) ||
+          voiceSpeed < 0.75 ||
+          voiceSpeed > 1.35)
+      ) {
+        throw new TypeError('Invalid voiceSpeed');
+      }
+      return controller.auditionCatVoice?.(voiceId, voiceSpeed);
+    }
+  );
+
+  ipcMainApi.handle(IPC_CHANNELS.GET_TRACKING_DIAGNOSTICS, (event) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    return controller.getTrackingDiagnostics?.() ?? null;
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.GET_SPEECH_DIAGNOSTICS, (event) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    return controller.getSpeechDiagnostics?.() ?? null;
   });
 }

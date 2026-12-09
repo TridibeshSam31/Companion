@@ -42,13 +42,24 @@ export function normalizeCatSoundSettings(
     voiceVolume: settings?.voiceVolume ?? DEFAULT_CAT_SOUND_SETTINGS.voiceVolume,
     soundEffectsVolume:
       settings?.soundEffectsVolume ?? DEFAULT_CAT_SOUND_SETTINGS.soundEffectsVolume,
+    voiceId: settings?.voiceId ?? DEFAULT_CAT_SOUND_SETTINGS.voiceId,
+    voiceSpeed: settings?.voiceSpeed ?? DEFAULT_CAT_SOUND_SETTINGS.voiceSpeed,
     muteAll: settings?.muteAll ?? DEFAULT_CAT_SOUND_SETTINGS.muteAll,
     startupGreetingEnabled:
       settings?.startupGreetingEnabled ??
       DEFAULT_CAT_SOUND_SETTINGS.startupGreetingEnabled,
+    returnGreetingEnabled:
+      settings?.returnGreetingEnabled ??
+      DEFAULT_CAT_SOUND_SETTINGS.returnGreetingEnabled,
     greetingCooldownMinutes:
       settings?.greetingCooldownMinutes ??
       DEFAULT_CAT_SOUND_SETTINGS.greetingCooldownMinutes,
+    responseCooldownSeconds:
+      settings?.responseCooldownSeconds ??
+      DEFAULT_CAT_SOUND_SETTINGS.responseCooldownSeconds,
+    inactivityReturnMinutes:
+      settings?.inactivityReturnMinutes ??
+      DEFAULT_CAT_SOUND_SETTINGS.inactivityReturnMinutes,
     notificationDurationSeconds:
       settings?.notificationDurationSeconds ??
       DEFAULT_CAT_SOUND_SETTINGS.notificationDurationSeconds,
@@ -107,6 +118,7 @@ export class CatNotificationManager {
   private readonly now: () => Date;
   private activeNotification: CatNotification | null = null;
   private readonly memoryByDedupe = new Map<string, CatNotification>();
+  private readonly recoveredIds = new Set<string>();
 
   constructor(
     db: CompanionSqliteDatabase | null,
@@ -154,6 +166,9 @@ export class CatNotificationManager {
       [nowIso]
     );
     this.activeNotification = row ? this.mapRow(row) : null;
+    if (this.activeNotification) {
+      this.recoveredIds.add(this.activeNotification.id);
+    }
   }
 
   public getActiveNotification(): CatNotification | null {
@@ -197,10 +212,11 @@ export class CatNotificationManager {
         return { notification: null, isNew: false, shouldPlayAudio: false };
       }
       this.activeNotification = existing;
+      const recoveredFromPriorSession = this.recoveredIds.has(existing.id);
       return {
         notification: existing,
         isNew: false,
-        shouldPlayAudio: !existing.soundPlayedAt,
+        shouldPlayAudio: !existing.soundPlayedAt && !recoveredFromPriorSession,
       };
     }
 

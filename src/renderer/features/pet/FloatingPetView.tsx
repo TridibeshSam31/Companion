@@ -113,19 +113,46 @@ export const FloatingPetView: React.FC = () => {
         soundService.stopAll();
         return;
       }
+      if (cmd.speechRequest) {
+        const expMs = Date.parse(cmd.speechRequest.expiresAt);
+        if (!Number.isFinite(expMs) || Date.now() >= expMs) {
+          return;
+        }
+      }
+      const speechMeta = cmd.speechRequest
+        ? {
+            requestId: cmd.speechRequest.requestId,
+            lifecycleGenerationId: cmd.speechRequest.lifecycleGenerationId,
+          }
+        : undefined;
+
       if (cmd.command === 'play_sfx' && cmd.soundEffect) {
         void soundService.playSoundEffect(cmd.soundEffect);
         return;
       }
+      if (cmd.command === 'play_wav_speech' && cmd.wavDataUrl) {
+        void soundService.playWavSpeech({
+          wavDataUrl: cmd.wavDataUrl,
+          durationMs: cmd.durationMs,
+          envelope: cmd.envelope,
+          speechId: cmd.speechId ?? cmd.speechRequest?.requestId,
+        });
+        return;
+      }
       if (cmd.command === 'speak_text' && cmd.voiceText) {
-        void soundService.speak(cmd.voiceText);
+        void soundService.speak(cmd.voiceText, speechMeta);
         return;
       }
       if (cmd.command === 'play_notification') {
         void soundService.playNotificationCue({
           notificationId: cmd.notificationId,
+          speechId: cmd.speechId ?? cmd.speechRequest?.requestId,
+          speechMeta,
           soundEffect: cmd.soundEffect,
           voiceText: cmd.voiceText,
+          wavDataUrl: cmd.wavDataUrl,
+          durationMs: cmd.durationMs,
+          envelope: cmd.envelope,
         });
       }
     });

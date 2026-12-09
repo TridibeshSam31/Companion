@@ -39,6 +39,47 @@ pub fn normalize_application_id(executable: &str) -> String {
 pub struct WindowsForegroundDetector;
 
 #[cfg(windows)]
+unsafe fn lookup_executable_toolhelp(target_pid: u32) -> Option<String> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+
+    let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if snapshot == INVALID_HANDLE_VALUE || snapshot.is_null() {
+        return None;
+    }
+
+    let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+    entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+
+    let mut matched: Option<String> = None;
+    if Process32FirstW(snapshot, &mut entry) != 0 {
+        loop {
+            if entry.th32ProcessID == target_pid {
+                let nul = entry
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                let raw = String::from_utf16_lossy(&entry.szExeFile[..nul]);
+                let exe = extract_executable_name(&raw);
+                if !exe.is_empty() {
+                    matched = Some(exe);
+                }
+                break;
+            }
+            if Process32NextW(snapshot, &mut entry) == 0 {
+                break;
+            }
+        }
+    }
+    CloseHandle(snapshot);
+    matched
+}
+
+#[cfg(windows)]
 impl ForegroundDetector for WindowsForegroundDetector {
     fn current_foreground(&self) -> Result<Option<ForegroundApp>, String> {
         use windows_sys::Win32::Foundation::{CloseHandle, MAX_PATH};
@@ -63,25 +104,33 @@ impl ForegroundDetector for WindowsForegroundDetector {
                 return Ok(None);
             }
 
+            let mut executable = String::new();
             let process_handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process_id);
-            if process_handle.is_null() {
-                // Protected/system processes (e.g. LockApp or elevated UAC) cannot always be opened.
-                return Ok(None);
+            if !process_handle.is_null() {
+                let mut buffer = [0u16; MAX_PATH as usize * 2];
+                let mut size = buffer.len() as u32;
+                let ok = QueryFullProcessImageNameW(process_handle, 0, buffer.as_mut_ptr(), &mut size);
+                CloseHandle(process_handle);
+                if ok != 0 && size > 0 {
+                    let full_path = String::from_utf16_lossy(&buffer[..size as usize]);
+                    executable = extract_executable_name(&full_path);
+                }
             }
 
-            let mut buffer = [0u16; MAX_PATH as usize * 2];
-            let mut size = buffer.len() as u32;
-            let ok = QueryFullProcessImageNameW(process_handle, 0, buffer.as_mut_ptr(), &mut size);
-            CloseHandle(process_handle);
-
-            if ok == 0 || size == 0 {
-                return Ok(None);
-            }
-
-            let full_path = String::from_utf16_lossy(&buffer[..size as usize]);
-            let executable = extract_executable_name(&full_path);
+            // Fallback for elevated / protected processes (e.g., Task Manager, elevated terminals)
+            // without requiring higher privileges or reading window titles.
             if executable.is_empty() {
-                return Ok(None);
+                if let Some(toolhelp_exe) = lookup_executable_toolhelp(process_id) {
+                    executable = toolhelp_exe;
+                }
+            }
+
+            if executable.is_empty() {
+                return Ok(Some(ForegroundApp {
+                    process_id,
+                    executable: "unknown".to_string(),
+                    application_id: "unknown".to_string(),
+                }));
             }
 
             let application_id = normalize_application_id(&executable);

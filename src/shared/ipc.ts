@@ -10,6 +10,7 @@ import type {
   CatSoundEffect,
   CatSoundSettings,
   CatSpeechLifecycleEvent,
+  CatVoiceId,
   CompanionAppStateSnapshot,
   DailyReport,
   InsightsTrendFilter,
@@ -17,8 +18,12 @@ import type {
   PetMood,
   RecommendationStatus,
   ReportRecommendation,
+  SpeechDiagnosticsSnapshot,
+  SpeechTriggerReason,
+  TrackingDiagnosticsSnapshot,
   WeeklyReport,
 } from './types';
+import { CAT_VOICE_OPTIONS } from './types';
 import { VALID_ACTIVITY_CATEGORIES } from './categories';
 import { isValidNormalizedDomain } from './domain';
 
@@ -79,6 +84,9 @@ export const IPC_CHANNELS = {
   NOTIFY_PET_READY: 'companion:notify-pet-ready',
   CAT_INTERACTED: 'companion:cat-interacted',
   PREVIEW_STARTUP_GREETING: 'companion:preview-startup-greeting',
+  AUDITION_CAT_VOICE: 'companion:audition-cat-voice',
+  GET_TRACKING_DIAGNOSTICS: 'companion:get-tracking-diagnostics',
+  GET_SPEECH_DIAGNOSTICS: 'companion:get-speech-diagnostics',
   // Main -> Renderer push channels
   APP_STATE_CHANGED: 'companion:app-state-changed',
   DASHBOARD_NAVIGATE_EVENT: 'companion:dashboard-navigate',
@@ -402,6 +410,24 @@ export const VALID_CAT_SOUND_EFFECTS: readonly CatSoundEffect[] = [
   'none',
 ];
 
+export const VALID_SPEECH_TRIGGER_REASONS: readonly SpeechTriggerReason[] = [
+  'genuine_application_launch',
+  'explicitly_requested_voice_preview',
+  'user_initiated_interaction',
+  'genuine_daily_review_notification',
+  'meaningful_goal_milestone',
+  'explicitly_configured_return_greeting',
+];
+
+export function isValidSpeechTriggerReason(
+  value: unknown
+): value is SpeechTriggerReason {
+  return (
+    typeof value === 'string' &&
+    VALID_SPEECH_TRIGGER_REASONS.includes(value as SpeechTriggerReason)
+  );
+}
+
 export function isValidCatNotificationType(
   value: unknown
 ): value is CatNotificationType {
@@ -418,6 +444,13 @@ export function isValidCatSoundEffect(value: unknown): value is CatSoundEffect {
   );
 }
 
+export function isValidCatVoiceId(value: unknown): value is CatVoiceId {
+  return (
+    typeof value === 'string' &&
+    CAT_VOICE_OPTIONS.some((option) => option.id === value)
+  );
+}
+
 export function isValidCatSoundSettingsUpdate(
   value: unknown
 ): value is CatSoundSettingsUpdate {
@@ -426,6 +459,36 @@ export function isValidCatSoundSettingsUpdate(
   }
   const c = value as Record<string, unknown>;
   if (c.catVoiceEnabled !== undefined && typeof c.catVoiceEnabled !== 'boolean') {
+    return false;
+  }
+  if (c.voiceId !== undefined && !isValidCatVoiceId(c.voiceId)) {
+    return false;
+  }
+  if (
+    c.voiceSpeed !== undefined &&
+    (typeof c.voiceSpeed !== 'number' ||
+      !Number.isFinite(c.voiceSpeed) ||
+      c.voiceSpeed < 0.75 ||
+      c.voiceSpeed > 1.35)
+  ) {
+    return false;
+  }
+  if (
+    c.responseCooldownSeconds !== undefined &&
+    (typeof c.responseCooldownSeconds !== 'number' ||
+      !Number.isFinite(c.responseCooldownSeconds) ||
+      c.responseCooldownSeconds < 0 ||
+      c.responseCooldownSeconds > 3600)
+  ) {
+    return false;
+  }
+  if (
+    c.inactivityReturnMinutes !== undefined &&
+    (typeof c.inactivityReturnMinutes !== 'number' ||
+      !Number.isFinite(c.inactivityReturnMinutes) ||
+      c.inactivityReturnMinutes < 1 ||
+      c.inactivityReturnMinutes > 480)
+  ) {
     return false;
   }
   if (
@@ -440,6 +503,12 @@ export function isValidCatSoundSettingsUpdate(
   if (
     c.startupGreetingEnabled !== undefined &&
     typeof c.startupGreetingEnabled !== 'boolean'
+  ) {
+    return false;
+  }
+  if (
+    c.returnGreetingEnabled !== undefined &&
+    typeof c.returnGreetingEnabled !== 'boolean'
   ) {
     return false;
   }
@@ -571,11 +640,18 @@ export interface CompanionBridgeApi {
   testCatVoice: (text?: string) => Promise<void>;
   testNotificationSound: (effect?: CatSoundEffect) => Promise<void>;
   reportCatTalkingState: (talking: boolean) => Promise<void>;
-  speakOfflineFallback: (text: string, volume: number) => Promise<boolean>;
+  speakOfflineFallback: (
+    text: string,
+    volume: number,
+    meta?: { requestId?: string; lifecycleGenerationId?: number }
+  ) => Promise<boolean>;
   stopOfflineSpeech: () => Promise<void>;
   notifyPetReady?: () => Promise<void>;
   catInteracted?: () => Promise<CompanionAppStateSnapshot>;
   previewStartupGreeting?: () => Promise<CatNotification | null>;
+  auditionCatVoice?: (voiceId: CatVoiceId, voiceSpeed?: number) => Promise<void>;
+  getTrackingDiagnostics?: () => Promise<TrackingDiagnosticsSnapshot | null>;
+  getSpeechDiagnostics?: () => Promise<SpeechDiagnosticsSnapshot | null>;
   onAppStateChanged: (
     listener: (snapshot: CompanionAppStateSnapshot) => void
   ) => () => void;

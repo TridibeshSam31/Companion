@@ -187,11 +187,12 @@ impl MonitorSessionState {
         }
 
         if let Some(app) = foreground {
+            // Match continuous application usage by normalized identity & executable,
+            // NOT splitting when multi-process Chromium/Electron apps shift child PIDs.
             let changed = match &self.current_app {
                 Some(prev) => {
                     prev.application_id != app.application_id
                         || prev.executable != app.executable
-                        || prev.process_id != app.process_id
                 }
                 None => true,
             };
@@ -251,6 +252,17 @@ mod tests {
             "2026-12-09T09:00:01.000Z".into(),
         );
         assert!(ev2.is_empty());
+
+        // Child window / multi-process PID shift within same application does not split interval
+        let same_app_diff_pid = sample_app(999, "Code.exe", "code");
+        let ev_pid_shift = session.apply_poll_sample(
+            Some(same_app_diff_pid),
+            1_700,
+            60,
+            2_500,
+            "2026-12-09T09:00:01.500Z".into(),
+        );
+        assert!(ev_pid_shift.is_empty());
 
         // Switching to Chrome emits foreground_changed
         let ev3 = session.apply_poll_sample(

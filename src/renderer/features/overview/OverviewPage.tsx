@@ -32,8 +32,13 @@ function formatClockTime(iso: string): string {
 }
 
 export const OverviewPage: React.FC = () => {
-  const { activityData, isLoadingActivity, petMood, setActiveSection } =
-    useCompanionState();
+  const {
+    activityData,
+    isLoadingActivity,
+    petMood,
+    setActiveSection,
+    setClassification,
+  } = useCompanionState();
 
   const now = new Date();
   const greeting = getGreetingForHour(now.getHours());
@@ -284,16 +289,17 @@ export const OverviewPage: React.FC = () => {
                   className="rounded-xl border border-white/5 bg-surface-950/60 p-3"
                 >
                   <div className="mb-1.5 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <AppWindow className="h-4 w-4 text-orange-400" aria-hidden="true" />
-                      <span className="text-sm font-medium text-slate-100">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <AppWindow className="h-4 w-4 shrink-0 text-orange-400" aria-hidden="true" />
+                      <span className="truncate text-sm font-medium text-slate-100">
                         {app.displayName}
                       </span>
-                      <span className="font-mono text-[11px] text-slate-500">
+                      <span className="truncate font-mono text-[11px] text-slate-500">
                         {app.executableName}
                       </span>
+                      <CategoryBadge category={app.category} />
                     </div>
-                    <span className="font-mono text-xs text-slate-200">
+                    <span className="shrink-0 font-mono text-xs text-slate-200">
                       {formatDurationSeconds(app.totalActiveSeconds)}
                     </span>
                   </div>
@@ -302,6 +308,29 @@ export const OverviewPage: React.FC = () => {
                     max={Math.max(1, totalActive)}
                     ariaLabel={`${app.displayName} active share`}
                   />
+                  {app.category === 'unknown' && app.id !== 'unknown' && (
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                      <span>Known app awaiting category assignment:</span>
+                      <div className="flex items-center gap-1">
+                        {(['productive', 'learning', 'entertainment'] as const).map((cat) => (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() =>
+                              void setClassification({
+                                targetType: 'application',
+                                targetIdentifier: app.id,
+                                category: cat,
+                              })
+                            }
+                            className="rounded-md border border-white/10 bg-surface-900 px-1.5 py-0.5 capitalize text-slate-200 transition hover:border-orange-500/40 hover:text-orange-200"
+                          >
+                            {cat}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

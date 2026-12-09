@@ -53,8 +53,13 @@ async function getSqlJs(): Promise<SqlJsStatic> {
 export function formatAppDisplayName(executableName: string): string {
   const cleaned = executableName.trim();
   const lower = cleaned.toLowerCase();
+  if (lower === 'unknown' || lower === 'unknown.exe') {
+    return 'Unknown Process';
+  }
   const knownNames: Record<string, string> = {
+    'antigravity.exe': 'Antigravity',
     'code.exe': 'Visual Studio Code',
+    'cursor.exe': 'Cursor',
     'chrome.exe': 'Google Chrome',
     'msedge.exe': 'Microsoft Edge',
     'firefox.exe': 'Mozilla Firefox',
@@ -141,6 +146,8 @@ export class CompanionSqliteDatabase {
   private db: Database | null = null;
   private dbPath: string;
   private inTransaction = false;
+  private lastPersistAt: string | null = null;
+  private lastPersistError: string | null = null;
 
   constructor(dbPath: string) {
     this.dbPath = dbPath;
@@ -251,6 +258,13 @@ export class CompanionSqliteDatabase {
     }
   }
 
+  public getPersistenceStatus(): { lastPersistAt: string | null; lastPersistError: string | null } {
+    return {
+      lastPersistAt: this.lastPersistAt,
+      lastPersistError: this.lastPersistError,
+    };
+  }
+
   public persistToDisk(): void {
     if (!this.db || this.dbPath === ':memory:') {
       return;
@@ -258,9 +272,29 @@ export class CompanionSqliteDatabase {
     const dir = dirname(this.dbPath);
     mkdirSync(dir, { recursive: true });
     const data = this.db.export();
+    const buf = Buffer.from(data);
     const tmpPath = `${this.dbPath}.tmp`;
-    writeFileSync(tmpPath, Buffer.from(data));
-    renameSync(tmpPath, this.dbPath);
+    try {
+      writeFileSync(tmpPath, buf);
+      renameSync(tmpPath, this.dbPath);
+      this.lastPersistAt = new Date().toISOString();
+      this.lastPersistError = null;
+    } catch (err) {
+      // Fallback for Windows AV / OneDrive transient locks on renameSync
+      try {
+        writeFileSync(this.dbPath, buf);
+        this.lastPersistAt = new Date().toISOString();
+        this.lastPersistError = null;
+      } catch (fallbackErr) {
+        const msg =
+          fallbackErr instanceof Error
+            ? fallbackErr.message
+            : err instanceof Error
+              ? err.message
+              : String(fallbackErr);
+        this.lastPersistError = msg;
+      }
+    }
   }
 
   public selectAll<T extends Record<string, unknown>>(
@@ -1140,9 +1174,15 @@ export class CompanionSqliteDatabase {
       quiet_hours_start?: string;
       quiet_hours_end?: string;
       startup_greeting_enabled?: number;
+      return_greeting_enabled?: number;
       greeting_cooldown_minutes?: number;
       last_greeting_at?: string | null;
       last_app_launch_at?: string | null;
+      voice_id?: string;
+      voice_speed?: number;
+      response_cooldown_seconds?: number;
+      inactivity_return_minutes?: number;
+      last_spoken_response_at?: string | null;
       created_at: string;
       updated_at: string;
     }>('SELECT * FROM user_settings WHERE id = 1');
@@ -1173,9 +1213,15 @@ export class CompanionSqliteDatabase {
       quietHoursStart: row.quiet_hours_start ?? '23:00',
       quietHoursEnd: row.quiet_hours_end ?? '07:00',
       startupGreetingEnabled: (row.startup_greeting_enabled ?? 1) === 1,
+      returnGreetingEnabled: (row.return_greeting_enabled ?? 0) === 1,
       greetingCooldownMinutes: Number(row.greeting_cooldown_minutes ?? 240),
       lastGreetingAt: row.last_greeting_at ?? null,
       lastAppLaunchAt: row.last_app_launch_at ?? null,
+      voiceId: (row.voice_id as PersistedUserSettings['voiceId']) ?? 'af_heart',
+      voiceSpeed: Number(row.voice_speed ?? 1.0),
+      responseCooldownSeconds: Number(row.response_cooldown_seconds ?? 45),
+      inactivityReturnMinutes: Number(row.inactivity_return_minutes ?? 15),
+      lastSpokenResponseAt: row.last_spoken_response_at ?? null,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -1204,9 +1250,15 @@ export class CompanionSqliteDatabase {
         | 'quietHoursStart'
         | 'quietHoursEnd'
         | 'startupGreetingEnabled'
+        | 'returnGreetingEnabled'
         | 'greetingCooldownMinutes'
         | 'lastGreetingAt'
         | 'lastAppLaunchAt'
+        | 'voiceId'
+        | 'voiceSpeed'
+        | 'responseCooldownSeconds'
+        | 'inactivityReturnMinutes'
+        | 'lastSpokenResponseAt'
       >
     >
   ): PersistedUserSettings {
@@ -1238,9 +1290,15 @@ export class CompanionSqliteDatabase {
            quiet_hours_start = ?,
            quiet_hours_end = ?,
            startup_greeting_enabled = ?,
+           return_greeting_enabled = ?,
            greeting_cooldown_minutes = ?,
            last_greeting_at = ?,
            last_app_launch_at = ?,
+           voice_id = ?,
+           voice_speed = ?,
+           response_cooldown_seconds = ?,
+           inactivity_return_minutes = ?,
+           last_spoken_response_at = ?,
            updated_at = ?
        WHERE id = 1`,
       [
@@ -1255,7 +1313,7 @@ export class CompanionSqliteDatabase {
         next.lastDismissedReviewDate,
         (next.catVoiceEnabled ?? true) ? 1 : 0,
         (next.soundEffectsEnabled ?? true) ? 1 : 0,
-        next.voiceVolume ?? 0.7,
+        next.voiceVolume ?? 0.75,
         next.soundEffectsVolume ?? 0.6,
         (next.muteAll ?? false) ? 1 : 0,
         next.notificationDurationSeconds ?? 15,
@@ -1263,9 +1321,15 @@ export class CompanionSqliteDatabase {
         next.quietHoursStart ?? '23:00',
         next.quietHoursEnd ?? '07:00',
         (next.startupGreetingEnabled ?? true) ? 1 : 0,
+        (next.returnGreetingEnabled ?? false) ? 1 : 0,
         next.greetingCooldownMinutes ?? 240,
         next.lastGreetingAt ?? null,
         next.lastAppLaunchAt ?? null,
+        next.voiceId ?? 'af_heart',
+        next.voiceSpeed ?? 1.0,
+        next.responseCooldownSeconds ?? 45,
+        next.inactivityReturnMinutes ?? 15,
+        next.lastSpokenResponseAt ?? null,
         next.updatedAt,
       ]
     );
@@ -1392,6 +1456,50 @@ export class CompanionSqliteDatabase {
     return result;
   }
 
+  /**
+   * Deterministic window-clipped session duration so midnight-crossing intervals never get dropped
+   * or double-counted and Overview/Applications/CategoryBreakdown always reconcile identically.
+   */
+  private computeClippedSessionSeconds(
+    row: { started_at: string; ended_at: string | null; duration_seconds: number },
+    windowStartMs: number,
+    windowEndMs: number
+  ): number {
+    const startMs = Date.parse(row.started_at);
+    const stored = Math.max(0, Number(row.duration_seconds));
+    if (!Number.isFinite(startMs) || !Number.isFinite(windowStartMs) || !Number.isFinite(windowEndMs)) {
+      return stored;
+    }
+
+    if (row.ended_at === null) {
+      const effStart = Math.max(startMs, windowStartMs);
+      if (windowEndMs <= effStart) {
+        return startMs >= windowStartMs ? stored : 0;
+      }
+      const wallElapsed = Math.round((windowEndMs - effStart) / 1000);
+      return startMs >= windowStartMs ? Math.max(stored, wallElapsed) : Math.min(stored || wallElapsed, wallElapsed);
+    }
+
+    const endMs = Date.parse(row.ended_at);
+    if (!Number.isFinite(endMs)) {
+      return stored;
+    }
+    if (startMs >= windowStartMs && endMs <= windowEndMs) {
+      return stored;
+    }
+    const clippedStart = Math.max(startMs, windowStartMs);
+    const clippedEnd = Math.min(endMs, windowEndMs);
+    if (clippedEnd <= clippedStart) {
+      return 0;
+    }
+    const totalSpanMs = endMs - startMs;
+    const clippedSpanMs = clippedEnd - clippedStart;
+    if (totalSpanMs > 0 && stored > 0) {
+      return Math.max(0, Math.round((stored * clippedSpanMs) / totalSpanMs));
+    }
+    return Math.max(0, Math.round(clippedSpanMs / 1000));
+  }
+
   public getTodaySummary(
     dayStartIso: string,
     nowIso: string = new Date().toISOString()
@@ -1406,8 +1514,8 @@ export class CompanionSqliteDatabase {
     }>(
       `SELECT id, application_id, session_type, started_at, ended_at, duration_seconds
        FROM activity_sessions
-       WHERE (started_at >= ? AND started_at <= ?) OR ended_at IS NULL`,
-      [dayStartIso, nowIso]
+       WHERE started_at <= ? AND (ended_at IS NULL OR ended_at >= ?)`,
+      [nowIso, dayStartIso]
     );
 
     const summary: TodayActivitySummary = {
@@ -1419,15 +1527,10 @@ export class CompanionSqliteDatabase {
       sessionsCount: rows.length,
     };
 
+    const windowStartMs = Date.parse(dayStartIso);
     const nowMs = Date.parse(nowIso);
     for (const row of rows) {
-      let seconds = Math.max(0, Number(row.duration_seconds));
-      if (row.ended_at === null) {
-        const startMs = Date.parse(row.started_at);
-        if (Number.isFinite(startMs) && Number.isFinite(nowMs)) {
-          seconds = Math.max(seconds, Math.round((nowMs - startMs) / 1000));
-        }
-      }
+      const seconds = this.computeClippedSessionSeconds(row, windowStartMs, nowMs);
       if (row.session_type === 'active') {
         summary.activeSeconds += seconds;
         if (isBrowserApplicationId(row.application_id)) {
@@ -1468,22 +1571,17 @@ export class CompanionSqliteDatabase {
       `SELECT id, application_id, started_at, ended_at, duration_seconds
        FROM activity_sessions
        WHERE session_type = 'active'
-         AND ((started_at >= ? AND started_at <= ?) OR ended_at IS NULL)`,
-      [dayStartIso, nowIso]
+         AND started_at <= ? AND (ended_at IS NULL OR ended_at >= ?)`,
+      [nowIso, dayStartIso]
     );
 
     const classifications = this.getClassifications();
     const rules = this.getDomainRules();
+    const windowStartMs = Date.parse(dayStartIso);
     const nowMs = Date.parse(nowIso);
 
     for (const row of rows) {
-      let seconds = Math.max(0, Number(row.duration_seconds));
-      if (row.ended_at === null) {
-        const startMs = Date.parse(row.started_at);
-        if (Number.isFinite(startMs) && Number.isFinite(nowMs)) {
-          seconds = Math.max(seconds, Math.round((nowMs - startMs) / 1000));
-        }
-      }
+      const seconds = this.computeClippedSessionSeconds(row, windowStartMs, nowMs);
 
       if (isBrowserApplicationId(row.application_id)) {
         const { totalAttributed, items } = this.computeParentAwareBrowserSeconds(
@@ -1543,11 +1641,11 @@ export class CompanionSqliteDatabase {
       dayStartIso
         ? `SELECT application_id, started_at, ended_at, duration_seconds
            FROM activity_sessions
-           WHERE session_type = 'active' AND ((started_at >= ? AND started_at <= ?) OR ended_at IS NULL)`
+           WHERE session_type = 'active' AND started_at <= ? AND (ended_at IS NULL OR ended_at >= ?)`
         : `SELECT application_id, started_at, ended_at, duration_seconds
            FROM activity_sessions
            WHERE session_type = 'active'`,
-      dayStartIso ? [dayStartIso, nowIso] : []
+      dayStartIso ? [nowIso, dayStartIso] : []
     );
 
     const classifications = this.getClassifications();
@@ -1570,6 +1668,7 @@ export class CompanionSqliteDatabase {
       });
     }
 
+    const windowStartMs = dayStartIso ? Date.parse(dayStartIso) : Number.NEGATIVE_INFINITY;
     const nowMs = Date.parse(nowIso);
     const agg = new Map<
       string,
@@ -1582,12 +1681,16 @@ export class CompanionSqliteDatabase {
         count: 0,
         lastUsedAt: null,
       };
-      let dur = Math.max(0, Number(s.duration_seconds));
-      if (s.ended_at === null) {
-        const startMs = Date.parse(s.started_at);
-        if (Number.isFinite(startMs) && Number.isFinite(nowMs)) {
-          dur = Math.max(dur, Math.round((nowMs - startMs) / 1000));
-        }
+      const dur = dayStartIso
+        ? this.computeClippedSessionSeconds(s, windowStartMs, nowMs)
+        : Math.max(
+            Number(s.duration_seconds),
+            s.ended_at === null && Number.isFinite(Date.parse(s.started_at))
+              ? Math.round((nowMs - Date.parse(s.started_at)) / 1000)
+              : 0
+          );
+      if (dur <= 0 && s.ended_at !== null && dayStartIso) {
+        continue;
       }
       entry.totalSeconds += dur;
       entry.count += 1;
@@ -1641,11 +1744,11 @@ export class CompanionSqliteDatabase {
       dayStartIso
         ? `SELECT id, started_at, ended_at, duration_seconds
            FROM activity_sessions
-           WHERE session_type = 'active' AND ((started_at >= ? AND started_at <= ?) OR ended_at IS NULL)`
+           WHERE session_type = 'active' AND started_at <= ? AND (ended_at IS NULL OR ended_at >= ?)`
         : `SELECT id, started_at, ended_at, duration_seconds
            FROM activity_sessions
            WHERE session_type = 'active'`,
-      dayStartIso ? [dayStartIso, nowIso] : []
+      dayStartIso ? [nowIso, dayStartIso] : []
     );
 
     const classifications = this.getClassifications();
@@ -1756,10 +1859,10 @@ export class CompanionSqliteDatabase {
     }>(
       range
         ? `SELECT * FROM activity_sessions
-           WHERE (started_at >= ? AND started_at <= ?) OR ended_at IS NULL
+           WHERE started_at <= ? AND (ended_at IS NULL OR ended_at >= ?)
            ORDER BY started_at DESC LIMIT ?`
         : 'SELECT * FROM activity_sessions ORDER BY started_at DESC LIMIT ?',
-      range ? [range.startIso, range.endIso, limit] : [limit]
+      range ? [range.endIso, range.startIso, limit] : [limit]
     );
 
     const nowMs = Date.parse(nowIso);

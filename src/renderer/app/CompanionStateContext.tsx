@@ -17,6 +17,7 @@ import {
   type CatNotificationType,
   type CatSoundEffect,
   type CatSoundSettings,
+  type CatVoiceId,
   type CompanionAppStateSnapshot,
   type DailyReport,
   type DemoSettings,
@@ -26,6 +27,8 @@ import {
   type PersistedGoalItem,
   type PetMood,
   type RecommendationStatus,
+  type SpeechDiagnosticsSnapshot,
+  type TrackingDiagnosticsSnapshot,
   type WeeklyReport,
 } from '@shared/types';
 import type {
@@ -168,9 +171,11 @@ export interface CompanionContextValue {
   updateReviewTime: (reviewTimeLocal: string) => Promise<void>;
   // Cat notification & sound controls
   catSoundSettings: CatSoundSettings;
+  voiceEngineActive: CompanionAppStateSnapshot['voiceEngineActive'];
   activeNotification: CatNotification | null;
   updateCatSoundSettings: (updates: CatSoundSettingsUpdate) => Promise<void>;
   testCatVoice: (text?: string) => Promise<void>;
+  auditionCatVoice: (voiceId: CatVoiceId, voiceSpeed?: number) => Promise<void>;
   testNotificationSound: (effect?: CatSoundEffect) => Promise<void>;
   triggerCatNotification: (
     type: CatNotificationType,
@@ -179,6 +184,10 @@ export interface CompanionContextValue {
   previewStartupGreeting: () => Promise<void>;
   dismissCatNotification: (notificationId: string) => Promise<void>;
   actOnNotification: (notificationId: string, actionId: string) => Promise<void>;
+  trackingDiagnostics: TrackingDiagnosticsSnapshot | null;
+  refreshTrackingDiagnostics: () => Promise<void>;
+  speechDiagnostics: SpeechDiagnosticsSnapshot | null;
+  refreshSpeechDiagnostics: () => Promise<void>;
 }
 
 const CompanionStateContext = createContext<CompanionContextValue | null>(null);
@@ -202,6 +211,12 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
   const [activeNotification, setActiveNotification] = useState<CatNotification | null>(null);
   const [snapshotSoundSettings, setSnapshotSoundSettings] =
     useState<CatSoundSettings | null>(null);
+  const [voiceEngineActive, setVoiceEngineActive] =
+    useState<CompanionAppStateSnapshot['voiceEngineActive']>('warming');
+  const [trackingDiagnostics, setTrackingDiagnostics] =
+    useState<TrackingDiagnosticsSnapshot | null>(null);
+  const [speechDiagnostics, setSpeechDiagnostics] =
+    useState<SpeechDiagnosticsSnapshot | null>(null);
   const [dailyReports, setDailyReports] = useState<DailyReport[]>([]);
   const [currentDailyReport, setCurrentDailyReport] = useState<DailyReport | null>(null);
   const [weeklyReports, setWeeklyReports] = useState<WeeklyReport[]>([]);
@@ -235,6 +250,9 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
     setActiveNotification(snapshot.activeNotification ?? null);
     if (snapshot.soundSettings) {
       setSnapshotSoundSettings(snapshot.soundSettings);
+    }
+    if (snapshot.voiceEngineActive) {
+      setVoiceEngineActive(snapshot.voiceEngineActive);
     }
     setInvitation((prev) => ({
       ...prev,
@@ -369,9 +387,31 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       void refreshActivityData();
     }, 5000);
 
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshActivityData();
+      }
+    };
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    void api.getTrackingDiagnostics?.().then((diag) => {
+      if (!cancelled && diag) {
+        setTrackingDiagnostics(diag);
+      }
+    }).catch(() => {});
+
+    void api.getSpeechDiagnostics?.().then((diag) => {
+      if (!cancelled && diag) {
+        setSpeechDiagnostics(diag);
+      }
+    }).catch(() => {});
+
     return () => {
       cancelled = true;
       clearInterval(interval);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       unsubState();
       unsubNav();
       unsubInvite();
@@ -864,6 +904,14 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
         s.soundEffectsVolume ??
         snapshotSoundSettings?.soundEffectsVolume ??
         DEFAULT_CAT_SOUND_SETTINGS.soundEffectsVolume,
+      voiceId:
+        s.voiceId ??
+        snapshotSoundSettings?.voiceId ??
+        DEFAULT_CAT_SOUND_SETTINGS.voiceId,
+      voiceSpeed:
+        s.voiceSpeed ??
+        snapshotSoundSettings?.voiceSpeed ??
+        DEFAULT_CAT_SOUND_SETTINGS.voiceSpeed,
       muteAll:
         s.muteAll ??
         snapshotSoundSettings?.muteAll ??
@@ -872,10 +920,22 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
         s.startupGreetingEnabled ??
         snapshotSoundSettings?.startupGreetingEnabled ??
         DEFAULT_CAT_SOUND_SETTINGS.startupGreetingEnabled,
+      returnGreetingEnabled:
+        s.returnGreetingEnabled ??
+        snapshotSoundSettings?.returnGreetingEnabled ??
+        DEFAULT_CAT_SOUND_SETTINGS.returnGreetingEnabled,
       greetingCooldownMinutes:
         s.greetingCooldownMinutes ??
         snapshotSoundSettings?.greetingCooldownMinutes ??
         DEFAULT_CAT_SOUND_SETTINGS.greetingCooldownMinutes,
+      responseCooldownSeconds:
+        s.responseCooldownSeconds ??
+        snapshotSoundSettings?.responseCooldownSeconds ??
+        DEFAULT_CAT_SOUND_SETTINGS.responseCooldownSeconds,
+      inactivityReturnMinutes:
+        s.inactivityReturnMinutes ??
+        snapshotSoundSettings?.inactivityReturnMinutes ??
+        DEFAULT_CAT_SOUND_SETTINGS.inactivityReturnMinutes,
       notificationDurationSeconds:
         s.notificationDurationSeconds ??
         snapshotSoundSettings?.notificationDurationSeconds ??
@@ -918,6 +978,27 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
 
   const testCatVoice = useCallback(async (text?: string) => {
     await window.companionApi?.testCatVoice?.(text);
+  }, []);
+
+  const auditionCatVoice = useCallback(
+    async (voiceId: CatVoiceId, voiceSpeed?: number) => {
+      await window.companionApi?.auditionCatVoice?.(voiceId, voiceSpeed);
+    },
+    []
+  );
+
+  const refreshTrackingDiagnostics = useCallback(async () => {
+    const diag = await window.companionApi?.getTrackingDiagnostics?.();
+    if (diag) {
+      setTrackingDiagnostics(diag);
+    }
+  }, []);
+
+  const refreshSpeechDiagnostics = useCallback(async () => {
+    const diag = await window.companionApi?.getSpeechDiagnostics?.();
+    if (diag) {
+      setSpeechDiagnostics(diag);
+    }
   }, []);
 
   const testNotificationSound = useCallback(async (effect?: CatSoundEffect) => {
@@ -1017,14 +1098,20 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       deleteAiReports,
       updateReviewTime,
       catSoundSettings,
+      voiceEngineActive,
       activeNotification,
       updateCatSoundSettings,
       testCatVoice,
+      auditionCatVoice,
       testNotificationSound,
       triggerCatNotification,
       previewStartupGreeting,
       dismissCatNotification,
       actOnNotification,
+      trackingDiagnostics,
+      refreshTrackingDiagnostics,
+      speechDiagnostics,
+      refreshSpeechDiagnostics,
     }),
     [
       activeSection,
@@ -1078,14 +1165,20 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       deleteAiReports,
       updateReviewTime,
       catSoundSettings,
+      voiceEngineActive,
       activeNotification,
       updateCatSoundSettings,
       testCatVoice,
+      auditionCatVoice,
       testNotificationSound,
       triggerCatNotification,
       previewStartupGreeting,
       dismissCatNotification,
       actOnNotification,
+      trackingDiagnostics,
+      refreshTrackingDiagnostics,
+      speechDiagnostics,
+      refreshSpeechDiagnostics,
     ]
   );
 

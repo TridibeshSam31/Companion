@@ -9,6 +9,7 @@ import type {
   BrowserConnectionStatus,
   MonitoringStatus,
   PetMood,
+  TrackingDiagnosticsSnapshot,
 } from '@shared/types';
 import type {
   ClassificationUpdateInput,
@@ -30,6 +31,7 @@ import {
   type SidecarEvent,
 } from './protocol';
 import { SessionEngine } from './session-engine';
+import { TrackingDiagnosticsRecorder } from './tracking-diagnostics';
 
 export type SidecarSpawner = (
   binaryPath: string,
@@ -113,8 +115,10 @@ export class ActivityMonitorService {
   private restartTimer: NodeJS.Timeout | null = null;
   private isIdle = false;
   private idleStartedAtMs: number | null = null;
+  private inactiveSinceAtMs: number | null = null;
   private isLocked = false;
   private browserConnected = false;
+  private readonly diagnostics = new TrackingDiagnosticsRecorder();
 
   constructor(options: ActivityMonitorServiceOptions) {
     this.db = options.db;
@@ -152,6 +156,20 @@ export class ActivityMonitorService {
 
   public getMonitoringStatus(): MonitoringStatus {
     return this.monitoringStatus;
+  }
+
+  public getTrackingDiagnostics(): TrackingDiagnosticsSnapshot {
+    const open = this.sessionEngine.getOpenInterval();
+    const persist = this.db.getPersistenceStatus();
+    return this.diagnostics.getSnapshot({
+      monitoringStatus: this.monitoringStatus,
+      activeSessionId: open?.sessionId ?? null,
+      activeApplicationId: open?.applicationId ?? null,
+      activeApplicationName: open?.applicationName ?? null,
+      currentSessionSeconds: this.sessionEngine.getCurrentElapsedSeconds(),
+      lastPersistAt: persist.lastPersistAt,
+      lastPersistError: persist.lastPersistError,
+    });
   }
 
   public getMonitoringError(): string | null {
@@ -323,6 +341,7 @@ export class ActivityMonitorService {
         this.monitoringStatus = this.sessionEngine.isPaused() ? 'paused' : 'active';
         this.monitoringError = null;
         this.restartAttempts = 0;
+        this.diagnostics.record('monitor_lifecycle', 'Activity monitor started', undefined, event.timestamp);
         break;
       case 'foreground_changed':
         this.isIdle = false;
@@ -330,57 +349,112 @@ export class ActivityMonitorService {
         if (!this.sessionEngine.isPaused()) {
           this.monitoringStatus = 'active';
         }
+        this.diagnostics.record(
+          changed ? 'foreground_transition' : 'process_identity',
+          `${event.payload.executable} (${event.payload.application_id})`,
+          `pid=${event.payload.process_id} sessionSplit=${changed}`,
+          event.timestamp
+        );
         break;
       case 'idle_started':
         if (!this.isIdle) {
           this.idleStartedAtMs = Date.now();
+          this.inactiveSinceAtMs ??= Date.now();
         }
         this.isIdle = true;
+        this.diagnostics.record('state_transition', 'Entered idle state', undefined, event.timestamp);
         break;
       case 'idle_ended': {
-        const elapsedIdleMs =
-          this.idleStartedAtMs !== null ? Date.now() - this.idleStartedAtMs : 0;
+        const refMs = this.inactiveSinceAtMs ?? this.idleStartedAtMs;
+        const elapsedIdleMs = refMs !== null ? Date.now() - refMs : 0;
         this.idleStartedAtMs = null;
+        this.inactiveSinceAtMs = null;
         this.isIdle = false;
-        if (elapsedIdleMs >= 5 * 60_000) {
+        const returnSetting = this.db.getUserSettings();
+        const returnMin = returnSetting.inactivityReturnMinutes ?? 15;
+        this.diagnostics.record(
+          'state_transition',
+          'Exited idle state',
+          `idleSeconds=${Math.round(elapsedIdleMs / 1000)}`,
+          event.timestamp
+        );
+        if (elapsedIdleMs >= returnMin * 60_000) {
           this.petStateManager.triggerWakeUpReaction();
-          this.onCompanionEvent?.('user_returned');
+          if (returnSetting.returnGreetingEnabled) {
+            this.onCompanionEvent?.('user_returned');
+          }
         }
         break;
       }
       case 'workstation_locked':
         this.isLocked = true;
+        this.inactiveSinceAtMs ??= Date.now();
+        this.diagnostics.record('state_transition', 'Workstation locked', undefined, event.timestamp);
         break;
-      case 'workstation_unlocked':
+      case 'workstation_unlocked': {
+        const lockElapsedMs =
+          this.inactiveSinceAtMs !== null ? Date.now() - this.inactiveSinceAtMs : 0;
         this.isLocked = false;
-        this.petStateManager.triggerWakeUpReaction();
-        this.onCompanionEvent?.('user_returned');
+        this.inactiveSinceAtMs = null;
+        const returnSetting = this.db.getUserSettings();
+        const returnMin = returnSetting.inactivityReturnMinutes ?? 15;
+        this.diagnostics.record('state_transition', 'Workstation unlocked', undefined, event.timestamp);
+        if (lockElapsedMs >= returnMin * 60_000) {
+          this.petStateManager.triggerWakeUpReaction();
+          if (returnSetting.returnGreetingEnabled) {
+            this.onCompanionEvent?.('user_returned');
+          }
+        }
         break;
+      }
       case 'system_suspended':
         this.isIdle = false;
+        this.inactiveSinceAtMs ??= Date.now();
+        this.diagnostics.record('state_transition', 'System suspended', undefined, event.timestamp);
         break;
-      case 'system_resumed':
+      case 'system_resumed': {
+        const suspendElapsedMs =
+          this.inactiveSinceAtMs !== null ? Date.now() - this.inactiveSinceAtMs : 0;
         this.isIdle = false;
         this.isLocked = false;
+        this.inactiveSinceAtMs = null;
+        const returnSetting = this.db.getUserSettings();
+        const returnMin = returnSetting.inactivityReturnMinutes ?? 15;
+        this.diagnostics.record('state_transition', 'System resumed', undefined, event.timestamp);
         this.petStateManager.triggerWakeUpReaction();
-        this.onCompanionEvent?.('user_returned');
+        if (suspendElapsedMs >= returnMin * 60_000 && returnSetting.returnGreetingEnabled) {
+          this.onCompanionEvent?.('user_returned');
+        }
         break;
+      }
       case 'monitor_error':
         if (!event.payload.recoverable) {
           this.monitoringStatus = 'error';
         }
         this.monitoringError = event.payload.message;
+        this.diagnostics.record('monitor_lifecycle', 'Monitor error', event.payload.message, event.timestamp);
         break;
       case 'heartbeat':
         if (this.monitoringStatus === 'starting' || this.monitoringStatus === 'recovering') {
           this.monitoringStatus = 'active';
         }
         this.restartAttempts = 0;
+        this.diagnostics.record(
+          'heartbeat',
+          'Monitor heartbeat',
+          `openSeconds=${this.sessionEngine.getCurrentElapsedSeconds()}`,
+          event.timestamp
+        );
         break;
     }
 
     this.syncPetState();
-    if (changed || event.type === 'monitor_started' || event.type === 'monitor_error') {
+    if (
+      changed ||
+      event.type === 'monitor_started' ||
+      event.type === 'monitor_error' ||
+      event.type === 'heartbeat'
+    ) {
       this.emitUpdate(this.getDashboardData());
     }
   }
@@ -422,7 +496,6 @@ export class ActivityMonitorService {
     this.syncPetState();
     const data = this.getDashboardData();
     this.emitUpdate(data);
-    this.onCompanionEvent?.('tracking_paused');
     return data;
   }
 
@@ -444,7 +517,6 @@ export class ActivityMonitorService {
     this.syncPetState();
     const data = this.getDashboardData();
     this.emitUpdate(data);
-    this.onCompanionEvent?.('tracking_paused');
     return data;
   }
 

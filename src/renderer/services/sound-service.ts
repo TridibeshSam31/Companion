@@ -15,12 +15,18 @@ export interface VoiceSynthesisCallbacks {
   onError?: () => void;
 }
 
+export interface VoiceSpeechMeta {
+  requestId?: string;
+  lifecycleGenerationId?: number;
+}
+
 export interface VoiceSynthesisProvider {
   isAvailable(): boolean;
   speak(
     text: string,
     volume: number,
-    callbacks: VoiceSynthesisCallbacks
+    callbacks: VoiceSynthesisCallbacks,
+    meta?: VoiceSpeechMeta
   ): Promise<boolean>;
   cancel(): void;
 }
@@ -98,6 +104,7 @@ async function resolveBrowserVoices(
 export class BrowserAndSapiVoiceProvider implements VoiceSynthesisProvider {
   private activePlaybackToken = 0;
   private activeUnsubSpeech: (() => void) | null = null;
+  private activeSapiInFlight = false;
 
   public isAvailable(): boolean {
     if (typeof window === 'undefined') {
@@ -116,19 +123,24 @@ export class BrowserAndSapiVoiceProvider implements VoiceSynthesisProvider {
       this.activeUnsubSpeech = null;
     }
     if (typeof window !== 'undefined' && typeof window.speechSynthesis !== 'undefined') {
-      try {
+      this.activeSapiInFlight = true;
+    try {
         window.speechSynthesis.cancel();
       } catch {
         // Ignore headless SpeechSynthesis errors
       }
     }
-    void window?.companionApi?.stopOfflineSpeech?.();
+    if (this.activeSapiInFlight) {
+      this.activeSapiInFlight = false;
+      void window?.companionApi?.stopOfflineSpeech?.();
+    }
   }
 
   public async speak(
     text: string,
     volume: number,
-    callbacks: VoiceSynthesisCallbacks
+    callbacks: VoiceSynthesisCallbacks,
+    meta?: VoiceSpeechMeta
   ): Promise<boolean> {
     const trimmed = text.trim();
     if (!trimmed) {
@@ -141,10 +153,21 @@ export class BrowserAndSapiVoiceProvider implements VoiceSynthesisProvider {
 
     // 1. Primary on Windows desktop: Pre-warmed Main-Process SAPI5 worker with authentic SpeakStarted/SpeakProgress/SpeakCompleted events
     if (typeof window !== 'undefined' && window.companionApi?.speakOfflineFallback) {
-      const sapiOk = await this.speakViaMainSapi(trimmed, volume, myToken, callbacks);
+      const sapiOk = await this.speakViaMainSapi(
+        trimmed,
+        volume,
+        myToken,
+        callbacks,
+        meta
+      );
       if (sapiOk || this.activePlaybackToken !== myToken) {
         return sapiOk;
       }
+    }
+
+    // Never fall back to browser SpeechSynthesis if playback was cancelled while waiting on SAPI.
+    if (this.activePlaybackToken !== myToken) {
+      return false;
     }
 
     // 2. Fallback / Non-Windows: Browser Web Speech API with fast start watchdog & boundary tracking
@@ -164,7 +187,8 @@ export class BrowserAndSapiVoiceProvider implements VoiceSynthesisProvider {
     text: string,
     volume: number,
     myToken: number,
-    callbacks: VoiceSynthesisCallbacks
+    callbacks: VoiceSynthesisCallbacks,
+    meta?: VoiceSpeechMeta
   ): Promise<boolean> {
     const api = window.companionApi;
     if (!api?.speakOfflineFallback) {
@@ -192,8 +216,12 @@ export class BrowserAndSapiVoiceProvider implements VoiceSynthesisProvider {
     });
     this.activeUnsubSpeech = unsub ?? null;
 
+    this.activeSapiInFlight = true;
     try {
-      const ok = await api.speakOfflineFallback(text, volume);
+      const ok =
+        meta && (meta.requestId || typeof meta.lifecycleGenerationId === 'number')
+          ? await api.speakOfflineFallback(text, volume, meta)
+          : await api.speakOfflineFallback(text, volume);
       if (this.activePlaybackToken === myToken) {
         if (!started && ok) {
           callbacks.onStart?.();
@@ -213,6 +241,7 @@ export class BrowserAndSapiVoiceProvider implements VoiceSynthesisProvider {
       }
       return false;
     } finally {
+      this.activeSapiInFlight = false;
       if (this.activeUnsubSpeech === unsub) {
         this.activeUnsubSpeech = null;
       }
@@ -255,7 +284,8 @@ export class BrowserAndSapiVoiceProvider implements VoiceSynthesisProvider {
       // Fail fast (~1.2s) if Chromium's speech dispatcher silently stalls without firing onstart.
       const startWatchdog = setTimeout(() => {
         if (!started) {
-          try {
+          this.activeSapiInFlight = true;
+    try {
             synth.cancel();
           } catch {
             // Ignore
@@ -266,7 +296,8 @@ export class BrowserAndSapiVoiceProvider implements VoiceSynthesisProvider {
 
       const maxDurationGuard = setTimeout(() => finish(false), 18_000);
 
-      try {
+      this.activeSapiInFlight = true;
+    try {
         const utterance = new SpeechSynthesisUtterance(text);
         if (selectedVoice) {
           utterance.voice = selectedVoice;
@@ -304,7 +335,8 @@ export class BundledAndWebAudioPlayer implements SoundEffectPlayer {
 
   public stop(): void {
     if (this.activeAudio) {
-      try {
+      this.activeSapiInFlight = true;
+    try {
         this.activeAudio.pause();
         this.activeAudio.currentTime = 0;
       } catch {
@@ -321,7 +353,8 @@ export class BundledAndWebAudioPlayer implements SoundEffectPlayer {
     const clampedVol = Math.max(0, Math.min(1, volume));
 
     if (typeof Audio !== 'undefined') {
-      try {
+      this.activeSapiInFlight = true;
+    try {
         this.stop();
         const url = SOUND_ASSET_MAP[effect];
         const audio = new Audio(url);
@@ -351,6 +384,7 @@ export class BundledAndWebAudioPlayer implements SoundEffectPlayer {
     if (!Ctor) {
       return false;
     }
+    this.activeSapiInFlight = true;
     try {
       this.audioCtx ??= new Ctor();
       const ctx = this.audioCtx;
@@ -385,11 +419,15 @@ export class SoundService {
   private settings: CatSoundSettings;
   private suppressedByEnvironment = false;
   private isSpeaking = false;
+  private speechSessionToken = 0;
   private readonly playedNotificationIds = new Set<string>();
+  private readonly playedSpeechIds = new Set<string>();
   private readonly voiceProvider: VoiceSynthesisProvider;
   private readonly sfxPlayer: SoundEffectPlayer;
   private readonly onTalkingChange?: (talking: boolean) => void;
   private readonly onBoundaryPulse?: () => void;
+  private activeSpeechAudio: HTMLAudioElement | null = null;
+  private activeEnvelopeTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(options: {
     initialSettings?: CatSoundSettings;
@@ -425,13 +463,121 @@ export class SoundService {
     return this.isSpeaking;
   }
 
-  public stopAll(): void {
-    this.sfxPlayer.stop();
+  public stopSpeechOnly(): void {
+    this.speechSessionToken += 1;
+    if (this.activeEnvelopeTimer) {
+      clearInterval(this.activeEnvelopeTimer);
+      this.activeEnvelopeTimer = null;
+    }
+    if (this.activeSpeechAudio) {
+      this.activeSapiInFlight = true;
+    try {
+        this.activeSpeechAudio.pause();
+        this.activeSpeechAudio.currentTime = 0;
+      } catch {
+        // Ignore audio reset errors
+      }
+      this.activeSpeechAudio = null;
+    }
     this.voiceProvider.cancel();
     if (this.isSpeaking) {
       this.isSpeaking = false;
       this.onTalkingChange?.(false);
     }
+  }
+
+  public stopAll(): void {
+    this.sfxPlayer.stop();
+    this.stopSpeechOnly();
+  }
+
+  public async playWavSpeech(params: {
+    wavDataUrl: string;
+    durationMs?: number;
+    envelope?: number[];
+    speechId?: string;
+  }): Promise<boolean> {
+    if (
+      !params.wavDataUrl ||
+      this.isAudioMuted() ||
+      !this.settings.catVoiceEnabled ||
+      this.settings.voiceVolume <= 0
+    ) {
+      if (this.isSpeaking) {
+        this.isSpeaking = false;
+        this.onTalkingChange?.(false);
+      }
+      return false;
+    }
+    if (params.speechId) {
+      if (this.playedSpeechIds.has(params.speechId)) {
+        return false;
+      }
+      this.playedSpeechIds.add(params.speechId);
+    }
+
+    this.stopSpeechOnly();
+    const mySpeechToken = this.speechSessionToken;
+
+    if (typeof Audio === 'undefined') {
+      return false;
+    }
+
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (this.activeEnvelopeTimer) {
+          clearInterval(this.activeEnvelopeTimer);
+          this.activeEnvelopeTimer = null;
+        }
+        this.activeSpeechAudio = null;
+        if (this.speechSessionToken === mySpeechToken) {
+          this.isSpeaking = false;
+          this.onTalkingChange?.(false);
+        }
+        resolve(ok);
+      };
+
+      this.activeSapiInFlight = true;
+    try {
+        const audio = new Audio(params.wavDataUrl);
+        audio.volume = Math.max(0, Math.min(1, this.settings.voiceVolume));
+        this.activeSpeechAudio = audio;
+
+        const env = params.envelope ?? [];
+        const stepMs = 90;
+        let stepIdx = 0;
+        let lastOpen = false;
+
+        audio.onplay = () => {
+          this.isSpeaking = true;
+          this.onTalkingChange?.(true);
+          if (env.length > 0) {
+            this.activeEnvelopeTimer = setInterval(() => {
+              if (this.activeSpeechAudio !== audio) return;
+              const energy = env[stepIdx] ?? 0;
+              stepIdx += 1;
+              const open = energy >= 0.14;
+              if (open || lastOpen) {
+                this.onBoundaryPulse?.();
+              }
+              lastOpen = open;
+            }, stepMs);
+          }
+        };
+        audio.onended = () => finish(true);
+        audio.onerror = () => finish(false);
+
+        const playPromise = audio.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+          playPromise.catch(() => finish(false));
+        }
+      } catch {
+        finish(false);
+      }
+    });
   }
 
   public async playSoundEffect(effect: CatSoundEffect): Promise<boolean> {
@@ -443,6 +589,7 @@ export class SoundService {
     ) {
       return false;
     }
+    this.activeSapiInFlight = true;
     try {
       return await this.sfxPlayer.playEffect(
         effect,
@@ -453,7 +600,10 @@ export class SoundService {
     }
   }
 
-  public async speak(text: string): Promise<boolean> {
+  public async speak(
+    text: string,
+    meta?: VoiceSpeechMeta
+  ): Promise<boolean> {
     if (
       !text.trim() ||
       this.isAudioMuted() ||
@@ -466,35 +616,61 @@ export class SoundService {
       }
       return false;
     }
+    if (meta?.requestId) {
+      if (this.playedSpeechIds.has(meta.requestId)) {
+        return false;
+      }
+      this.playedSpeechIds.add(meta.requestId);
+    }
+
+    this.speechSessionToken += 1;
+    const mySpeechToken = this.speechSessionToken;
+    this.activeSapiInFlight = true;
     try {
-      return await this.voiceProvider.speak(text, this.settings.voiceVolume, {
-        onStart: () => {
-          this.isSpeaking = true;
-          this.onTalkingChange?.(true);
+      return await this.voiceProvider.speak(
+        text,
+        this.settings.voiceVolume,
+        {
+          onStart: () => {
+            if (this.speechSessionToken !== mySpeechToken) return;
+            this.isSpeaking = true;
+            this.onTalkingChange?.(true);
+          },
+          onBoundary: () => {
+            if (this.speechSessionToken !== mySpeechToken) return;
+            this.onBoundaryPulse?.();
+          },
+          onEnd: () => {
+            if (this.speechSessionToken !== mySpeechToken) return;
+            this.isSpeaking = false;
+            this.onTalkingChange?.(false);
+          },
+          onError: () => {
+            if (this.speechSessionToken !== mySpeechToken) return;
+            this.isSpeaking = false;
+            this.onTalkingChange?.(false);
+          },
         },
-        onBoundary: () => {
-          this.onBoundaryPulse?.();
-        },
-        onEnd: () => {
-          this.isSpeaking = false;
-          this.onTalkingChange?.(false);
-        },
-        onError: () => {
-          this.isSpeaking = false;
-          this.onTalkingChange?.(false);
-        },
-      });
+        meta
+      );
     } catch {
-      this.isSpeaking = false;
-      this.onTalkingChange?.(false);
+      if (this.speechSessionToken === mySpeechToken) {
+        this.isSpeaking = false;
+        this.onTalkingChange?.(false);
+      }
       return false;
     }
   }
 
   public async playNotificationCue(params: {
     notificationId?: string;
+    speechId?: string;
+    speechMeta?: VoiceSpeechMeta;
     soundEffect?: CatSoundEffect;
     voiceText?: string | null;
+    wavDataUrl?: string;
+    durationMs?: number;
+    envelope?: number[];
     forceReplay?: boolean;
   }): Promise<void> {
     if (params.notificationId && !params.forceReplay) {
@@ -503,18 +679,64 @@ export class SoundService {
       }
       this.playedNotificationIds.add(params.notificationId);
     }
+    if (params.speechId && !params.forceReplay) {
+      if (this.playedSpeechIds.has(params.speechId)) {
+        return;
+      }
+      // Note: Do not add to playedSpeechIds twice when speak/playWavSpeech also checks it;
+      // pass via played here only if no wav/speak id overlap. Let's mark wav vs speak distinctly.
+    }
 
+    const cueToken = this.speechSessionToken;
     let sfxPlayed = false;
     if (params.soundEffect && params.soundEffect !== 'none') {
       sfxPlayed = await this.playSoundEffect(params.soundEffect);
     }
 
-    if (params.voiceText) {
+    if (
+      this.speechSessionToken !== cueToken ||
+      this.isAudioMuted() ||
+      !this.settings.catVoiceEnabled
+    ) {
+      return;
+    }
+
+    if (params.wavDataUrl) {
       if (sfxPlayed) {
-        // Brief pause after chime start so the chime doesn't step on the opening syllable.
         await new Promise((r) => setTimeout(r, 240));
       }
-      await this.speak(params.voiceText);
+      if (
+        this.speechSessionToken !== cueToken ||
+        this.isAudioMuted() ||
+        !this.settings.catVoiceEnabled
+      ) {
+        return;
+      }
+      const tokenBeforeWav = this.speechSessionToken;
+      const wavOk = await this.playWavSpeech({
+        wavDataUrl: params.wavDataUrl,
+        durationMs: params.durationMs,
+        envelope: params.envelope,
+        speechId: params.speechId,
+      });
+      if (
+        wavOk ||
+        this.speechSessionToken !== tokenBeforeWav + 1 ||
+        this.isAudioMuted() ||
+        !this.settings.catVoiceEnabled
+      ) {
+        return;
+      }
+    }
+
+    if (params.voiceText) {
+      if (sfxPlayed) {
+        await new Promise((r) => setTimeout(r, 240));
+      }
+      if (this.isAudioMuted() || !this.settings.catVoiceEnabled) {
+        return;
+      }
+      await this.speak(params.voiceText, params.speechMeta);
     }
   }
 }

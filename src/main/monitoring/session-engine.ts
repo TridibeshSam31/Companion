@@ -81,13 +81,26 @@ export class SessionEngine {
       ? Math.max(0, endUtcMs - interval.startedAtUtcMs)
       : 0;
     const monoElapsed = Math.max(0, endMonotonicMs - interval.startedAtMonotonicMs);
-    // Prefer monotonic elapsed time when wall clock jumps unexpectedly (> 5s divergence)
-    // except during sleep/lock transitions where wall-clock difference reflects real elapsed time.
+    // Use monotonic elapsed duration for active foreground intervals so wall-clock jitter
+    // or NTP backward steps cannot distort active usage; keep wall-clock for sleep/lock spans.
     const effectiveMs =
-      interval.sessionType === 'active' && Math.abs(utcElapsed - monoElapsed) > 5_000
-        ? Math.min(utcElapsed, monoElapsed)
+      interval.sessionType === 'active' && monoElapsed > 0
+        ? Math.abs(utcElapsed - monoElapsed) > 5_000
+          ? monoElapsed
+          : Math.max(monoElapsed, utcElapsed)
         : Math.max(0, utcElapsed);
     return Math.max(0, Math.round(effectiveMs / 1000));
+  }
+
+  public getCurrentElapsedSeconds(): number {
+    if (!this.openInterval) {
+      return 0;
+    }
+    return this.computeDurationSeconds(
+      this.openInterval,
+      this.clock.nowIso(),
+      this.clock.monotonicMs()
+    );
   }
 
   private closeOpenIntervalInternal(
@@ -201,9 +214,21 @@ export class SessionEngine {
           if (
             this.openInterval &&
             this.openInterval.sessionType === 'active' &&
-            this.openInterval.applicationId === application_id &&
-            this.openInterval.processId === process_id
+            this.openInterval.applicationId === application_id
           ) {
+            // Child process/window PID shifts inside the same app keep the single session continuous
+            // and update duration monotonically without fragmenting Recent Activity.
+            this.openInterval.processId = process_id;
+            const elapsed = this.computeDurationSeconds(
+              this.openInterval,
+              event.timestamp,
+              monoNow
+            );
+            this.db.touchOpenSession(
+              this.openInterval.sessionId,
+              elapsed,
+              event.timestamp
+            );
             result = false;
             return;
           }

@@ -150,14 +150,83 @@ export interface CategoryBreakdownTotals {
   unknown: number;
 }
 
+export type CatVoiceId =
+  | 'af_heart'
+  | 'af_bella'
+  | 'af_nicole'
+  | 'af_sarah'
+  | 'bf_emma'
+  | 'sapi_fallback';
+
+export interface CatVoiceOption {
+  id: CatVoiceId;
+  label: string;
+  description: string;
+  engine: 'kokoro_neural' | 'sapi_fallback';
+  license: string;
+}
+
+export const CAT_VOICE_OPTIONS: readonly CatVoiceOption[] = [
+  {
+    id: 'af_heart',
+    label: 'Heart — Warm & Expressive',
+    description: 'Soft, warm feminine neural voice (Kokoro-82M default).',
+    engine: 'kokoro_neural',
+    license: 'Apache-2.0',
+  },
+  {
+    id: 'af_bella',
+    label: 'Bella — Playful & Gentle',
+    description: 'Bright, friendly conversational neural voice (Kokoro-82M).',
+    engine: 'kokoro_neural',
+    license: 'Apache-2.0',
+  },
+  {
+    id: 'af_nicole',
+    label: 'Nicole — Calm & Cozy',
+    description: 'Quiet late-evening study companion neural voice (Kokoro-82M).',
+    engine: 'kokoro_neural',
+    license: 'Apache-2.0',
+  },
+  {
+    id: 'af_sarah',
+    label: 'Sarah — Clear & Friendly',
+    description: 'Smooth everyday conversational neural voice (Kokoro-82M).',
+    engine: 'kokoro_neural',
+    license: 'Apache-2.0',
+  },
+  {
+    id: 'bf_emma',
+    label: 'Emma — Soft British',
+    description: 'Gentle British English feminine neural voice (Kokoro-82M).',
+    engine: 'kokoro_neural',
+    license: 'Apache-2.0',
+  },
+  {
+    id: 'sapi_fallback',
+    label: 'Windows SAPI5 — System Fallback',
+    description: 'Zero-model local OS speech synthesizer fallback.',
+    engine: 'sapi_fallback',
+    license: 'Windows OS',
+  },
+] as const;
+
+export const VOICE_AUDITION_SENTENCE =
+  "Hey! It's great to see you. Let's make steady, calm progress on your goals today.";
+
 export interface CatSoundSettings {
   catVoiceEnabled: boolean;
   soundEffectsEnabled: boolean;
   voiceVolume: number;
   soundEffectsVolume: number;
+  voiceId: CatVoiceId;
+  voiceSpeed: number;
   muteAll: boolean;
   startupGreetingEnabled: boolean;
+  returnGreetingEnabled: boolean;
   greetingCooldownMinutes: number;
+  responseCooldownSeconds: number;
+  inactivityReturnMinutes: number;
   notificationDurationSeconds: number;
   quietHoursEnabled: boolean;
   quietHoursStart: string;
@@ -167,11 +236,16 @@ export interface CatSoundSettings {
 export const DEFAULT_CAT_SOUND_SETTINGS: CatSoundSettings = {
   catVoiceEnabled: true,
   soundEffectsEnabled: true,
-  voiceVolume: 0.7,
+  voiceVolume: 0.75,
   soundEffectsVolume: 0.6,
+  voiceId: 'af_heart',
+  voiceSpeed: 1.0,
   muteAll: false,
   startupGreetingEnabled: true,
+  returnGreetingEnabled: false,
   greetingCooldownMinutes: 240,
+  responseCooldownSeconds: 45,
+  inactivityReturnMinutes: 15,
   notificationDurationSeconds: 15,
   quietHoursEnabled: false,
   quietHoursStart: '23:00',
@@ -191,6 +265,7 @@ export interface PersistedUserSettings extends Partial<CatSoundSettings> {
   lastDismissedReviewDate: string | null;
   lastGreetingAt?: string | null;
   lastAppLaunchAt?: string | null;
+  lastSpokenResponseAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -627,11 +702,93 @@ export interface CatNotification {
   soundPlayedAt?: string | null;
 }
 
-export interface CatAudioCommand {
-  command: 'play_notification' | 'play_sfx' | 'speak_text' | 'stop';
+export type SpeechTriggerReason =
+  | 'genuine_application_launch'
+  | 'explicitly_requested_voice_preview'
+  | 'user_initiated_interaction'
+  | 'genuine_daily_review_notification'
+  | 'meaningful_goal_milestone'
+  | 'explicitly_configured_return_greeting';
+
+export type SpeechPriority = 'low' | 'normal' | 'high' | 'critical';
+
+export interface SpeechRequest {
+  requestId: string;
+  triggerReason: SpeechTriggerReason;
+  createdAt: string;
+  expiresAt: string;
+  priority: SpeechPriority;
+  lifecycleGenerationId: number;
+  message: string;
   notificationId?: string;
+}
+
+export interface SpeechRejectedRecord {
+  requestId: string;
+  triggerReason: string;
+  reason: string;
+  lifecycleGenerationId: number;
+  timestamp: string;
+}
+
+export interface SpeechSpokenRecord {
+  requestId: string;
+  triggerReason: SpeechTriggerReason;
+  messagePreview: string;
+  provider: 'kokoro_neural' | 'sapi_fallback' | 'browser_fallback' | 'none';
+  lifecycleGenerationId: number;
+  startedAt: string;
+  completedAt: string | null;
+}
+
+export interface SpeechDiagnosticLogEntry {
+  id: string;
+  timestamp: string;
+  event:
+    | 'request_created'
+    | 'request_accepted'
+    | 'request_rejected'
+    | 'provider_selected'
+    | 'playback_started'
+    | 'playback_completed'
+    | 'playback_cancelled'
+    | 'playback_failed'
+    | 'duplicate_detected'
+    | 'listener_changed'
+    | 'shutdown_cleanup';
+  triggerReason?: string;
+  requestId?: string;
+  reason?: string;
+  provider?: string;
+  lifecycleGenerationId: number;
+}
+
+export interface SpeechDiagnosticsSnapshot {
+  isDev: boolean;
+  electronInstanceCount: number;
+  lifecycleState: 'initializing' | 'ready' | 'shutting_down' | 'stopped';
+  lifecycleGenerationId: number;
+  activeVoiceProvider: 'kokoro_neural' | 'sapi_fallback' | 'browser_fallback' | 'warming';
+  activeRequestId: string | null;
+  activeTriggerReason: SpeechTriggerReason | null;
+  pendingQueueCount: number;
+  registeredListenerCount: number;
+  lastSpokenRequest: SpeechSpokenRecord | null;
+  lastRejectedRequest: SpeechRejectedRecord | null;
+  recentEvents: SpeechDiagnosticLogEntry[];
+}
+
+export interface CatAudioCommand {
+  command: 'play_notification' | 'play_sfx' | 'speak_text' | 'stop' | 'play_wav_speech';
+  notificationId?: string;
+  speechId?: string;
+  speechRequest?: SpeechRequest;
+  lifecycleGenerationId?: number;
   soundEffect?: CatSoundEffect;
   voiceText?: string;
+  wavDataUrl?: string;
+  durationMs?: number;
+  envelope?: number[];
 }
 
 export interface CatSpeechLifecycleEvent {
@@ -639,6 +796,34 @@ export interface CatSpeechLifecycleEvent {
   speechId?: string;
   charIndex?: number;
   charLength?: number;
+}
+
+export interface TrackingDiagnosticEvent {
+  id: string;
+  timestamp: string;
+  kind:
+    | 'monitor_lifecycle'
+    | 'foreground_transition'
+    | 'process_identity'
+    | 'session_lifecycle'
+    | 'state_transition'
+    | 'sqlite_persist'
+    | 'heartbeat';
+  summary: string;
+  detail?: string;
+}
+
+export interface TrackingDiagnosticsSnapshot {
+  isDev: boolean;
+  monitoringStatus: MonitoringStatus;
+  activeSessionId: string | null;
+  activeApplicationId: string | null;
+  activeApplicationName: string | null;
+  currentSessionSeconds: number;
+  lastHeartbeatAt: string | null;
+  lastPersistAt: string | null;
+  lastPersistError: string | null;
+  recentEvents: TrackingDiagnosticEvent[];
 }
 
 export interface CompanionAppStateSnapshot {
@@ -654,6 +839,7 @@ export interface CompanionAppStateSnapshot {
   soundSettings?: CatSoundSettings;
   suppressLoudAudio?: boolean;
   speechPulse?: number;
+  voiceEngineActive?: 'kokoro_neural' | 'sapi_fallback' | 'browser_fallback' | 'warming';
   activeSection: NavSection;
   monitoringStatus: MonitoringStatus;
   trackingEnabled: boolean;

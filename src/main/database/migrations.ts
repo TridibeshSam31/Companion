@@ -289,4 +289,22 @@ export const DATABASE_MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX IF NOT EXISTS idx_cat_notifications_created ON cat_notifications(created_at DESC);`,
     ],
   },
+  {
+    version: 6,
+    name: 'phase3_cat_dialogue_and_neural_voice',
+    statements: [
+      `ALTER TABLE user_settings ADD COLUMN voice_id TEXT NOT NULL DEFAULT 'af_heart';`,
+      `ALTER TABLE user_settings ADD COLUMN voice_speed REAL NOT NULL DEFAULT 1.0;`,
+      `ALTER TABLE user_settings ADD COLUMN response_cooldown_seconds INTEGER NOT NULL DEFAULT 45;`,
+      `ALTER TABLE user_settings ADD COLUMN inactivity_return_minutes INTEGER NOT NULL DEFAULT 15;`,
+      `ALTER TABLE user_settings ADD COLUMN last_spoken_response_at TEXT;`,
+    ],
+  },
+  {
+    version: 7,
+    name: 'phase3_explicit_return_greeting_toggle',
+    statements: [
+      `ALTER TABLE user_settings ADD COLUMN return_greeting_enabled INTEGER NOT NULL DEFAULT 0;`,
+    ],
+  },
 ] as const;

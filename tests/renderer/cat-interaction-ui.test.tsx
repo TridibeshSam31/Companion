@@ -387,10 +387,225 @@ describe('SoundService, Cat Animation State Machine & Interactive Speech Bubble'
       voiceText: 'Good evening!',
     });
     await waitFor(() => {
-      expect(speakFallbackMock).toHaveBeenCalledWith('Good evening!', 0.7);
+      expect(speakFallbackMock).toHaveBeenCalledWith('Good evening!', 0.75);
     });
 
     unmount();
+    window.companionApi = undefined;
+  });
+
+  it('plays Kokoro WAV speech with RMS envelope boundary pulses and cancels cleanly on stopAll', async () => {
+    const talkingEvents: boolean[] = [];
+    let pulses = 0;
+
+    const OriginalAudio = globalThis.Audio;
+
+    class MockSpeechAudio {
+      public volume = 1;
+      public currentTime = 0;
+      public onplay?: () => void;
+      public onended?: () => void;
+      public onerror?: () => void;
+      constructor(public src: string) {}
+      public pause = vi.fn();
+      public play = vi.fn(async () => {
+        this.onplay?.();
+        setTimeout(() => this.onended?.(), 220);
+      });
+    }
+    globalThis.Audio = MockSpeechAudio as unknown as typeof Audio;
+
+    try {
+      const sound = new SoundService({
+        initialSettings: DEFAULT_CAT_SOUND_SETTINGS,
+        sfxPlayer: makeSfxPlayer(),
+        onTalkingChange: (t) => talkingEvents.push(t),
+        onBoundaryPulse: () => {
+          pulses += 1;
+        },
+      });
+
+      const playPromise = sound.playWavSpeech({
+        wavDataUrl: 'data:audio/wav;base64,UklGRg==',
+        durationMs: 300,
+        envelope: [0.4, 0.5, 0.02],
+      });
+
+      await waitFor(() => {
+        expect(talkingEvents).toEqual([true]);
+      });
+
+      expect(await playPromise).toBe(true);
+      expect(pulses).toBeGreaterThanOrEqual(1);
+      expect(talkingEvents[talkingEvents.length - 1]).toBe(false);
+    } finally {
+      globalThis.Audio = OriginalAudio;
+    }
+  });
+
+  it('prevents SAPI cancellation -> browser fallback double speech, WAV cancel -> speak fallback, expired speech commands, and listener leaks on remount', async () => {
+    // 1. SAPI cancellation mid-flight must NOT fall back to window.speechSynthesis.speak
+    const originalSynth = window.speechSynthesis;
+    const originalUtterance = globalThis.SpeechSynthesisUtterance;
+    const browserSpeakSpy = vi.fn();
+    Object.defineProperty(window, 'speechSynthesis', {
+      configurable: true,
+      value: {
+        getVoices: () => [],
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        cancel: vi.fn(),
+        speak: browserSpeakSpy,
+      },
+    });
+    class DummyUtterance {
+      constructor(public text: string) {}
+    }
+    globalThis.SpeechSynthesisUtterance =
+      DummyUtterance as unknown as typeof SpeechSynthesisUtterance;
+
+    let resolvePendingSapi!: (ok: boolean) => void;
+    const prevApi = window.companionApi;
+    window.companionApi = {
+      speakOfflineFallback: vi.fn(
+        () =>
+          new Promise<boolean>((res) => {
+            resolvePendingSapi = res;
+          })
+      ),
+      stopOfflineSpeech: vi.fn().mockResolvedValue(undefined),
+      onCatSpeechEvent: vi.fn(() => () => {}),
+    } as unknown as Window['companionApi'];
+
+    try {
+      const provider = new BrowserAndSapiVoiceProvider();
+      const speakPromise = provider.speak('Cancel test', 0.7, {}, {
+        requestId: 'req-cancel-1',
+        lifecycleGenerationId: 1,
+      });
+      provider.cancel();
+      resolvePendingSapi(false);
+      expect(await speakPromise).toBe(false);
+      expect(browserSpeakSpy).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, 'speechSynthesis', {
+        configurable: true,
+        value: originalSynth,
+      });
+      globalThis.SpeechSynthesisUtterance = originalUtterance;
+      window.companionApi = prevApi;
+    }
+
+    // 2. Cancelling playNotificationCue mid-WAV must NOT fall back to SAPI/browser speak
+    const OriginalAudio = globalThis.Audio;
+    const voice = makeVoiceProvider();
+    let triggerErrorOnCancel!: () => void;
+    class InterruptibleAudio {
+      public volume = 1;
+      public currentTime = 0;
+      public onplay?: () => void;
+      public onended?: () => void;
+      public onerror?: () => void;
+      public pause = vi.fn(() => {
+        triggerErrorOnCancel?.();
+      });
+      public play = vi.fn(async () => {
+        this.onplay?.();
+      });
+      constructor() {
+        triggerErrorOnCancel = () => this.onerror?.();
+      }
+    }
+    globalThis.Audio = InterruptibleAudio as unknown as typeof Audio;
+    try {
+      const s = new SoundService({
+        initialSettings: DEFAULT_CAT_SOUND_SETTINGS,
+        voiceProvider: voice,
+        sfxPlayer: makeSfxPlayer(),
+      });
+      const cuePromise = s.playNotificationCue({
+        notificationId: 'catn-wav-cancel',
+        speechId: 'req-wav-cancel',
+        voiceText: 'Should never fall back after cancel',
+        wavDataUrl: 'data:audio/wav;base64,UklGRg==',
+      });
+      await new Promise((r) => setTimeout(r, 10));
+      s.stopAll();
+      await cuePromise;
+      expect(voice.spoken).toHaveLength(0);
+    } finally {
+      globalThis.Audio = OriginalAudio;
+    }
+
+    // 3. Renderer remount cleans up listeners (no duplicate audio subscriptions), rejects expired speechRequest, and hover/click do not speak
+    let activeAudioListeners = 0;
+    let latestAudioCb: ((cmd: CatAudioCommand) => void) | null = null;
+    const speakMock = vi.fn().mockResolvedValue(true);
+    const snapshot: CompanionAppStateSnapshot = {
+      petVisible: true,
+      petMood: 'resting',
+      invitationDismissed: false,
+      activeSection: 'overview',
+      monitoringStatus: 'active',
+      trackingEnabled: true,
+      browserTrackingEnabled: true,
+      browserConnectionStatus: 'connected',
+      monitoringError: null,
+      soundSettings: DEFAULT_CAT_SOUND_SETTINGS,
+    };
+
+    window.companionApi = {
+      getAppState: vi.fn().mockResolvedValue(snapshot),
+      onAppStateChanged: vi.fn(() => () => {}),
+      onCatAudioCommand: vi.fn((cb) => {
+        activeAudioListeners += 1;
+        latestAudioCb = cb;
+        return () => {
+          activeAudioListeners -= 1;
+        };
+      }),
+      notifyPetReady: vi.fn().mockResolvedValue(undefined),
+      catInteracted: vi.fn().mockResolvedValue(snapshot),
+      reportCatTalkingState: vi.fn().mockResolvedValue(undefined),
+      speakOfflineFallback: speakMock,
+      stopOfflineSpeech: vi.fn().mockResolvedValue(undefined),
+      onCatSpeechEvent: vi.fn(() => () => {}),
+    } as unknown as Window['companionApi'];
+
+    const firstMount = render(<FloatingPetView />);
+    await waitFor(() => expect(activeAudioListeners).toBe(1));
+    firstMount.unmount();
+    expect(activeAudioListeners).toBe(0);
+
+    const secondMount = render(<FloatingPetView />);
+    await waitFor(() => expect(activeAudioListeners).toBe(1));
+
+    // Hover and click must NOT invoke voice playback
+    const catBtn = screen.getByRole('button', { name: /COMPANION desktop pet/i });
+    fireEvent.mouseEnter(catBtn);
+    fireEvent.pointerDown(catBtn, { button: 0, pointerId: 2, screenX: 50, screenY: 50 });
+    fireEvent.pointerUp(catBtn, { button: 0, pointerId: 2, screenX: 50, screenY: 50 });
+    expect(speakMock).not.toHaveBeenCalled();
+
+    // Expired speechRequest command must be ignored
+    (latestAudioCb as ((cmd: CatAudioCommand) => void) | null)?.({
+      command: 'speak_text',
+      voiceText: 'Expired ghost greeting',
+      speechRequest: {
+        requestId: 'req-expired-ui',
+        triggerReason: 'genuine_application_launch',
+        createdAt: new Date(Date.now() - 120_000).toISOString(),
+        expiresAt: new Date(Date.now() - 60_000).toISOString(),
+        priority: 'normal',
+        lifecycleGenerationId: 1,
+        message: 'Expired ghost greeting',
+      },
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(speakMock).not.toHaveBeenCalled();
+
+    secondMount.unmount();
+    expect(activeAudioListeners).toBe(0);
     window.companionApi = undefined;
   });
 });

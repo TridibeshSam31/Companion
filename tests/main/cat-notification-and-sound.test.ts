@@ -2,19 +2,30 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import { describe, expect, it, vi } from 'vitest';
+import {
+  computeAudioAmplitudeEnvelope,
+  encodePcmFloatToWavBuffer,
+  KokoroNeuralVoiceEngine,
+} from '../../src/main/audio/kokoro-voice-engine';
 import { OfflineWindowsSapiVoice } from '../../src/main/audio/offline-sapi-voice';
 import { CompanionSqliteDatabase } from '../../src/main/database/sqlite-database';
+import { registerIpcHandlers } from '../../src/main/ipc';
+import { ActivityMonitorService } from '../../src/main/monitoring/activity-monitor-service';
+import { CatDialogueManager } from '../../src/main/notifications/cat-dialogue-manager';
 import {
   CatNotificationManager,
   isWithinQuietHours,
 } from '../../src/main/notifications/cat-notification-manager';
+import { PetStateManager } from '../../src/main/pet/pet-state-manager';
 import {
   BUBBLE_WINDOW_HEIGHT,
   BUBBLE_WINDOW_WIDTH,
   computeBubbleBounds,
 } from '../../src/main/windows/bubble-window';
 import {
+  IPC_CHANNELS,
   isValidCatNotificationType,
   isValidCatSoundEffect,
   isValidCatSoundSettingsUpdate,
@@ -333,4 +344,398 @@ describe('Startup Greeting Cooldown, Context Variants & Offline Windows SAPI5 Li
     },
     20000
   );
+});
+
+describe('CatDialogueManager Policy, History & Kokoro Neural WAV Encoding', () => {
+  it('enforces single startup greeting per launch, silent clicks/hover, non-repeating history, and speech priority arbitration', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'companion-dialogue-'));
+    const dbPath = join(dir, 'companion.db');
+
+    try {
+      const db = new CompanionSqliteDatabase(dbPath);
+      await db.initialize();
+      const now = new Date(2026, 11, 9, 15, 0, 0);
+      const dialogue = new CatDialogueManager({ now: () => now });
+      const settings = db.getUserSettings();
+
+      // 1. Startup greeting runs once per launch
+      const first = dialogue.evaluateStartupGreeting({
+        settings,
+        isFirstLaunch: true,
+        prevAppLaunchAt: null,
+      });
+      expect(first.eligible).toBe(true);
+      expect(first.notificationInput?.type).toBe('startup_greeting');
+
+      // Re-evaluating during dashboard reopen / restore / rerender returns already_handled_for_launch
+      const second = dialogue.evaluateStartupGreeting({
+        settings,
+        isFirstLaunch: true,
+        prevAppLaunchAt: null,
+      });
+      expect(second.eligible).toBe(false);
+      expect(second.reason).toBe('already_handled_for_launch');
+
+      // 2. Hover and ordinary click never speak
+      expect(dialogue.handleHover().shouldSpeak).toBe(false);
+      const clickRes = dialogue.handleOrdinaryCatClick();
+      expect(clickRes.shouldSpeak).toBe(false);
+      expect(clickRes.visualMoodSequence).toEqual(['curious', 'happy']);
+
+      // 3. Recent message history avoids consecutive identical messages
+      const m1 = dialogue.selectNonRepeatingMessage('startup');
+      const m2 = dialogue.selectNonRepeatingMessage('startup');
+      const m3 = dialogue.selectNonRepeatingMessage('startup');
+      expect(m1).not.toBe(m2);
+      expect(m2).not.toBe(m3);
+
+      // 4. Priority arbitration: low-priority discarded while high-priority active; high queues cleanly
+      const d1 = dialogue.decideSpeechDispatch({
+        category: 'daily_review',
+        priority: 'high',
+        text: 'Daily review is ready!',
+      });
+      expect(d1.action).toBe('speak_now');
+
+      const dLow = dialogue.decideSpeechDispatch({
+        category: 'returning',
+        priority: 'low',
+        text: 'Welcome back!',
+      });
+      expect(dLow.action).toBe('discard');
+
+      const dHigh = dialogue.decideSpeechDispatch({
+        category: 'goal_completed',
+        priority: 'high',
+        text: 'Goal completed!',
+      });
+      expect(dHigh.action).toBe('queue');
+
+      const popped = dialogue.markSpeechFinished();
+      expect(popped?.text).toBe('Goal completed!');
+
+      db.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it(
+    'encodes PCM float audio to valid RIFF WAV with RMS envelope and synthesizes speech with Kokoro-82M',
+    async () => {
+      const sampleRate = 24000;
+      const samples = new Float32Array(sampleRate / 2);
+      for (let i = 0; i < samples.length; i++) {
+        samples[i] = Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 0.4;
+      }
+      const wav = encodePcmFloatToWavBuffer(samples, sampleRate);
+      expect(wav.subarray(0, 4).toString('ascii')).toBe('RIFF');
+      expect(wav.subarray(8, 12).toString('ascii')).toBe('WAVE');
+      expect(wav.length).toBe(44 + samples.length * 2);
+
+      const env = computeAudioAmplitudeEnvelope(samples, sampleRate, 100);
+      expect(env.length).toBe(5);
+      expect(env[0]).toBeGreaterThan(0.5);
+
+      const engine = new KokoroNeuralVoiceEngine();
+      const synth = await engine.synthesize('Hello friend!', {
+        voiceId: 'af_heart',
+        speed: 1.0,
+      });
+      expect(engine.getUnavailableReason()).toBeNull();
+      expect(synth).not.toBeNull();
+      expect(synth?.wavDataUrl.startsWith('data:audio/wav;base64,')).toBe(true);
+      expect(synth!.durationMs).toBeGreaterThan(300);
+      expect(synth!.envelope.length).toBeGreaterThan(2);
+    },
+    30000
+  );
+});
+
+describe('Single Speech Authority, Lifecycle Validation, Background Silence & Shutdown Cleanup', () => {
+  it('rejects missing triggers, duplicate requestIds, expired requests, stale generations, already-spoken notifications, and clears state on shutdown', () => {
+    let nowMs = Date.UTC(2026, 11, 9, 14, 0, 0);
+    const dialogue = new CatDialogueManager({
+      now: () => new Date(nowMs),
+      isDev: true,
+    });
+    dialogue.setLifecycleReady();
+    dialogue.setElectronInstanceCount(1);
+    dialogue.setRegisteredListenerCount(1);
+    dialogue.setActiveVoiceProvider('kokoro_neural');
+
+    // 1. Missing or unauthorized triggerReason rejected
+    const missingTrigger = dialogue.submitSpeechRequest({
+      requestId: 'req-missing-trigger',
+      lifecycleGenerationId: dialogue.getLifecycleGenerationId(),
+      priority: 'normal',
+      message: 'Unauthorized hello',
+    });
+    expect(missingTrigger.action).toBe('discard');
+
+    // 2. Stale lifecycle generation rejected
+    const staleGen = dialogue.submitSpeechRequest({
+      requestId: 'req-stale-gen',
+      triggerReason: 'genuine_application_launch',
+      lifecycleGenerationId: 999,
+      priority: 'normal',
+      message: 'Stale gen hello',
+    });
+    expect(staleGen.action).toBe('discard');
+
+    // 3. Expired request rejected
+    const expiredReq = dialogue.submitSpeechRequest({
+      requestId: 'req-expired',
+      triggerReason: 'genuine_application_launch',
+      lifecycleGenerationId: dialogue.getLifecycleGenerationId(),
+      createdAt: new Date(nowMs - 60_000).toISOString(),
+      expiresAt: new Date(nowMs - 1_000).toISOString(),
+      priority: 'normal',
+      message: 'Expired hello',
+    });
+    expect(expiredReq.action).toBe('discard');
+
+    // 4. Valid request accepted, playback started, and duplicate requestId rejected
+    const accepted = dialogue.submitSpeechRequest({
+      requestId: 'req-valid-1',
+      triggerReason: 'explicitly_requested_voice_preview',
+      lifecycleGenerationId: dialogue.getLifecycleGenerationId(),
+      createdAt: new Date(nowMs).toISOString(),
+      expiresAt: new Date(nowMs + 30_000).toISOString(),
+      priority: 'high',
+      message: 'Preview speech',
+      notificationId: 'catn-spoken-once',
+    });
+    expect(accepted.action).toBe('speak_now');
+    dialogue.markPlaybackStarted('req-valid-1', 'kokoro_neural');
+    expect(
+      dialogue.isAuthorizedForPlayback(
+        'req-valid-1',
+        dialogue.getLifecycleGenerationId()
+      ).ok
+    ).toBe(true);
+
+    const dupId = dialogue.submitSpeechRequest({
+      requestId: 'req-valid-1',
+      triggerReason: 'explicitly_requested_voice_preview',
+      lifecycleGenerationId: dialogue.getLifecycleGenerationId(),
+      priority: 'high',
+      message: 'Duplicate id',
+    });
+    expect(dupId.action).toBe('discard');
+
+    // 5. Complete active speech, then verify notification_already_spoken blocks repeat
+    dialogue.markSpeechFinished({ requestId: 'req-valid-1' });
+    const dupNotif = dialogue.submitSpeechRequest({
+      requestId: 'req-notif-repeat',
+      triggerReason: 'genuine_daily_review_notification',
+      lifecycleGenerationId: dialogue.getLifecycleGenerationId(),
+      priority: 'high',
+      message: 'Daily review repeat',
+      notificationId: 'catn-spoken-once',
+    });
+    expect(dupNotif.action).toBe('discard');
+
+    // 6. Queued request that expires while waiting is rejected cleanly instead of speaking late
+    dialogue.submitSpeechRequest({
+      requestId: 'req-holder',
+      triggerReason: 'genuine_daily_review_notification',
+      lifecycleGenerationId: dialogue.getLifecycleGenerationId(),
+      createdAt: new Date(nowMs).toISOString(),
+      expiresAt: new Date(nowMs + 60_000).toISOString(),
+      priority: 'high',
+      message: 'Holding channel',
+    });
+    dialogue.submitSpeechRequest({
+      requestId: 'req-short-ttl',
+      triggerReason: 'meaningful_goal_milestone',
+      lifecycleGenerationId: dialogue.getLifecycleGenerationId(),
+      createdAt: new Date(nowMs).toISOString(),
+      expiresAt: new Date(nowMs + 2_000).toISOString(),
+      priority: 'high',
+      message: 'Expires soon',
+    });
+    nowMs += 5_000;
+    const poppedAfterExpiry = dialogue.markSpeechFinished({ requestId: 'req-holder' });
+    expect(poppedAfterExpiry).toBeNull();
+
+    // 7. Diagnostics snapshot verification
+    const snap = dialogue.getDiagnosticsSnapshot();
+    expect(snap.electronInstanceCount).toBe(1);
+    expect(snap.lifecycleState).toBe('ready');
+    expect(snap.activeVoiceProvider).toBe('kokoro_neural');
+    expect(snap.registeredListenerCount).toBe(1);
+    expect(snap.lastSpokenRequest?.requestId).toBe('req-valid-1');
+    expect(snap.lastRejectedRequest?.reason).toBe('expired_queued_request');
+    expect(snap.recentEvents.length).toBeGreaterThan(0);
+
+    // 8. Shutdown cancels active & queued speech and blocks subsequent requests
+    dialogue.submitSpeechRequest({
+      requestId: 'req-before-shutdown',
+      triggerReason: 'explicitly_requested_voice_preview',
+      lifecycleGenerationId: dialogue.getLifecycleGenerationId(),
+      priority: 'high',
+      message: 'Will be interrupted',
+    });
+    dialogue.beginShutdown();
+    expect(
+      dialogue.isAuthorizedForPlayback(
+        'req-before-shutdown',
+        dialogue.getLifecycleGenerationId()
+      ).ok
+    ).toBe(false);
+    const afterShutdown = dialogue.submitSpeechRequest({
+      requestId: 'req-after-shutdown',
+      triggerReason: 'explicitly_requested_voice_preview',
+      lifecycleGenerationId: dialogue.getLifecycleGenerationId(),
+      priority: 'high',
+      message: 'Blocked during shutdown',
+    });
+    expect(afterShutdown.action).toBe('discard');
+    dialogue.markStopped();
+    expect(dialogue.getDiagnosticsSnapshot().lifecycleState).toBe('stopped');
+  });
+
+  it('prevents recovered DB notifications from auto-playing audio on restart and enforces background silence in ActivityMonitorService', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'companion-bg-silence-'));
+    const dbPath = join(dir, 'companion.db');
+
+    try {
+      const db1 = new CompanionSqliteDatabase(dbPath);
+      await db1.initialize();
+
+      // Simulate crash after inserting notification before soundPlayedAt was marked
+      const mgr1 = new CatNotificationManager(db1);
+      const daily = mgr1.buildDailyReviewNotification('2026-12-09', 0);
+      mgr1.dispatch(daily);
+      db1.close();
+
+      // On next launch, recovered notification must NOT replay stale audio
+      const db2 = new CompanionSqliteDatabase(dbPath);
+      await db2.initialize();
+      const mgr2 = new CatNotificationManager(db2);
+      const recoveredDispatch = mgr2.dispatch(daily);
+      expect(recoveredDispatch.shouldPlayAudio).toBe(false);
+
+      // Background activity transitions work without triggering spontaneous speech by default (returnGreetingEnabled = false)
+      expect(db2.getUserSettings().returnGreetingEnabled).toBe(false);
+      const emittedCompanionEvents: string[] = [];
+      const monitor = new ActivityMonitorService({
+        db: db2,
+        petStateManager: new PetStateManager(),
+        now: () => new Date('2026-12-09T11:00:00.000Z'),
+        onCompanionEvent: (evt) => emittedCompanionEvents.push(evt),
+      });
+
+      const t0 = '2026-12-09T10:00:00.000Z';
+      monitor.ingestEvent({
+        protocol_version: 1,
+        event_id: 'bg-fg-1',
+        type: 'foreground_changed',
+        timestamp: t0,
+        payload: { process_id: 1001, executable: 'Code.exe', application_id: 'code' },
+      });
+      monitor.ingestEvent({
+        protocol_version: 1,
+        event_id: 'bg-idle-1',
+        type: 'idle_started',
+        timestamp: '2026-12-09T10:05:00.000Z',
+        payload: { idle_seconds: 65, threshold_seconds: 60 },
+      });
+      monitor.ingestEvent({
+        protocol_version: 1,
+        event_id: 'bg-idle-end-1',
+        type: 'idle_ended',
+        timestamp: '2026-12-09T10:40:00.000Z',
+        payload: { idle_duration_seconds: 2100 },
+      });
+      monitor.resume();
+
+      // Neither return greeting nor spurious tracking_paused is emitted when returnGreetingEnabled=false
+      expect(emittedCompanionEvents).toEqual([]);
+      const trackedApps = db2.selectAll<{ executable_name: string }>(
+        'SELECT executable_name FROM applications WHERE executable_name = ?',
+        ['Code.exe']
+      );
+      const trackedSessions = db2.selectAll<{ id: string }>(
+        'SELECT id FROM activity_sessions'
+      );
+      expect(trackedApps.length).toBe(1);
+      expect(trackedSessions.length).toBeGreaterThan(0);
+      expect(monitor.getTrackingDiagnostics().recentEvents.length).toBeGreaterThan(0);
+
+      // Explicitly configuring returnGreetingEnabled allows explicitly_configured_return_greeting
+      const settingsWithReturn = db2.updateUserSettings({ returnGreetingEnabled: true });
+      expect(settingsWithReturn.returnGreetingEnabled).toBe(true);
+      const dialogue = new CatDialogueManager();
+      const returnNotif = dialogue.buildEventNotification({
+        type: 'activity_insight',
+        durationSeconds: 10,
+        settings: settingsWithReturn,
+      });
+      expect(returnNotif.eligible).toBe(true);
+      expect(returnNotif.triggerReason).toBe('explicitly_configured_return_greeting');
+
+      monitor.shutdown();
+      db2.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('cleans all IPC handlers including speech/audio channels to prevent duplicate registration', () => {
+    const removed: string[] = [];
+    const registered = new Map<
+      string,
+      (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown
+    >();
+    const fakeIpcMain: Pick<IpcMain, 'handle' | 'removeHandler'> = {
+      removeHandler(channel: string) {
+        removed.push(channel);
+        registered.delete(channel);
+      },
+      handle(
+        channel: string,
+        listener: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown
+      ) {
+        registered.set(channel, listener);
+      },
+    };
+
+    const dummySnap = {
+      petVisible: true,
+      petMood: 'resting' as const,
+      invitationDismissed: false,
+      activeSection: 'overview' as const,
+      monitoringStatus: 'active' as const,
+      trackingEnabled: true,
+      browserTrackingEnabled: true,
+      browserConnectionStatus: 'connected' as const,
+      monitoringError: null,
+    };
+
+    const controller = {
+      openDashboard: () => dummySnap,
+      navigateDashboard: () => dummySnap,
+      showPet: () => dummySnap,
+      hidePet: () => dummySnap,
+      setPetVisible: () => dummySnap,
+      setPetMood: () => dummySnap,
+      movePetBy: () => null,
+      getAppState: () => dummySnap,
+      dismissInvitation: () => dummySnap,
+      acceptInvitation: () => dummySnap,
+      triggerDemoInvitation: () => dummySnap,
+      speakOfflineFallback: vi.fn().mockResolvedValue(false),
+      getSpeechDiagnostics: () => null,
+    };
+
+    registerIpcHandlers(controller, { ipcMainApi: fakeIpcMain });
+    registerIpcHandlers(controller, { ipcMainApi: fakeIpcMain });
+
+    expect(removed).toContain(IPC_CHANNELS.SPEAK_OFFLINE_FALLBACK);
+    expect(removed).toContain(IPC_CHANNELS.NOTIFY_PET_READY);
+    expect(removed).toContain(IPC_CHANNELS.GET_SPEECH_DIAGNOSTICS);
+    expect(registered.has(IPC_CHANNELS.GET_SPEECH_DIAGNOSTICS)).toBe(true);
+  });
 });

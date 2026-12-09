@@ -3,7 +3,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CompanionSqliteDatabase } from '../../src/main/database/sqlite-database';
+import {
+  CompanionSqliteDatabase,
+  formatAppDisplayName,
+} from '../../src/main/database/sqlite-database';
 import { SessionEngine } from '../../src/main/monitoring/session-engine';
 
 describe('SQLite Persistence, Migrations & Crash Recovery', () => {
@@ -14,7 +17,7 @@ describe('SQLite Persistence, Migrations & Crash Recovery', () => {
     try {
       const db1 = new CompanionSqliteDatabase(dbPath);
       await db1.initialize();
-      expect(db1.getAppliedMigrationVersions()).toEqual([1, 2, 3, 4, 5]);
+      expect(db1.getAppliedMigrationVersions()).toEqual([1, 2, 3, 4, 5, 6, 7]);
       expect(db1.runMigrations()).toEqual([]);
 
       db1.updateUserSettings({
@@ -249,6 +252,89 @@ describe('Deterministic SessionEngine', () => {
     expect(summary.idleSeconds).toBe(120);
     // Locked: 120s
     expect(summary.lockedSeconds).toBe(120);
+
+    db.close();
+  });
+
+  it('keeps continuous session across multi-PID shifts, separates unknown identity vs unclassified category, clips midnight rollover, and reconciles totals', async () => {
+    const db = new CompanionSqliteDatabase(':memory:');
+    await db.initialize();
+
+    let monoMs = 5_000;
+    const engine = new SessionEngine(db, {
+      monotonicMs: () => monoMs,
+      nowIso: () => '2026-12-09T12:10:00.000Z',
+    });
+
+    // 5 minutes in Antigravity with child PID shifts must remain 1 continuous 300s session
+    engine.processEvent({
+      protocol_version: 1,
+      event_id: 'pid-1',
+      type: 'foreground_changed',
+      timestamp: '2026-12-09T12:00:00.000Z',
+      payload: { process_id: 1001, executable: 'Antigravity.exe', application_id: 'antigravity' },
+    });
+    monoMs += 120_000;
+    engine.processEvent({
+      protocol_version: 1,
+      event_id: 'pid-2',
+      type: 'foreground_changed',
+      timestamp: '2026-12-09T12:02:00.000Z',
+      payload: { process_id: 1002, executable: 'Antigravity.exe', application_id: 'antigravity' },
+    });
+    monoMs += 180_000;
+    engine.processEvent({
+      protocol_version: 1,
+      event_id: 'pid-3',
+      type: 'foreground_changed',
+      timestamp: '2026-12-09T12:05:00.000Z',
+      payload: { process_id: 2001, executable: 'chrome.exe', application_id: 'chrome' },
+    });
+
+    // Protected / unresolvable process identity vs known app
+    expect(formatAppDisplayName('Antigravity.exe')).toBe('Antigravity');
+    expect(formatAppDisplayName('unknown')).toBe('Unknown Process');
+
+    monoMs += 120_000;
+    engine.shutdown('2026-12-09T12:07:00.000Z');
+
+    // Also test midnight rollover session (23:55 yesterday -> 00:05 today = 300s today)
+    db.upsertApplication('notepad', 'notepad.exe', '2026-12-08T23:55:00.000Z');
+    db.insertSession({
+      id: 'sess-midnight',
+      applicationId: 'notepad',
+      applicationName: 'Notepad',
+      processId: 3001,
+      startedAt: '2026-12-08T23:55:00.000Z',
+      endedAt: '2026-12-09T00:05:00.000Z',
+      durationSeconds: 600,
+      sessionType: 'active',
+      endReason: 'application_changed',
+      createdAt: '2026-12-08T23:55:00.000Z',
+      updatedAt: '2026-12-09T00:05:00.000Z',
+    });
+
+    const dayStart = '2026-12-09T00:00:00.000Z';
+    const nowIso = '2026-12-09T12:10:00.000Z';
+    const today = db.getTodaySummary(dayStart, nowIso);
+    const apps = db.getApplicationsSummary(dayStart, nowIso);
+    const categories = db.getCategoryBreakdown(dayStart, nowIso);
+
+    const antigravity = apps.find((a) => a.id === 'antigravity');
+    expect(antigravity?.displayName).toBe('Antigravity');
+    expect(antigravity?.totalActiveSeconds).toBe(300);
+    expect(antigravity?.sessionsCount).toBe(1);
+    expect(antigravity?.category).toBe('unknown');
+
+    const notepad = apps.find((a) => a.id === 'notepad');
+    expect(notepad?.totalActiveSeconds).toBe(300);
+
+    // Reconciliation: activeSeconds === sum(apps) === sum(categories)
+    const sumApps = apps.reduce((acc, a) => acc + a.totalActiveSeconds, 0);
+    const sumCats = Object.values(categories).reduce((acc, v) => acc + v, 0);
+    expect(today.activeSeconds).toBe(300 + 120 + 300);
+    expect(sumApps).toBe(today.activeSeconds);
+    expect(sumCats).toBe(today.activeSeconds);
 
     db.close();
   });

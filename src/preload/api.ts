@@ -8,6 +8,7 @@ import {
   isValidCatNotificationType,
   isValidCatSoundEffect,
   isValidCatSoundSettingsUpdate,
+  isValidCatVoiceId,
   isValidClassificationUpdate,
   isValidDomainRuleInput,
   isValidGoalCreateInput,
@@ -38,6 +39,7 @@ import type {
   CatNotificationType,
   CatSoundEffect,
   CatSpeechLifecycleEvent,
+  CatVoiceId,
   CompanionAppStateSnapshot,
   DailyReport,
   InsightsTrendFilter,
@@ -332,7 +334,11 @@ export function createCompanionBridgeApi(
       return ipc.invoke(IPC_CHANNELS.REPORT_CAT_TALKING_STATE, talking);
     },
 
-    speakOfflineFallback: (text: string, volume: number) => {
+    speakOfflineFallback: (
+      text: string,
+      volume: number,
+      meta?: { requestId?: string; lifecycleGenerationId?: number }
+    ) => {
       if (
         typeof text !== 'string' ||
         !text.trim() ||
@@ -343,7 +349,10 @@ export function createCompanionBridgeApi(
       ) {
         return Promise.reject(new TypeError('Invalid offline speech arguments'));
       }
-      return ipc.invoke(IPC_CHANNELS.SPEAK_OFFLINE_FALLBACK, text, volume);
+      if (meta !== undefined && (typeof meta !== 'object' || meta === null)) {
+        return Promise.reject(new TypeError('Invalid offline speech metadata'));
+      }
+      return ipc.invoke(IPC_CHANNELS.SPEAK_OFFLINE_FALLBACK, text, volume, meta);
     },
 
     stopOfflineSpeech: () => ipc.invoke(IPC_CHANNELS.STOP_OFFLINE_SPEECH),
@@ -353,6 +362,25 @@ export function createCompanionBridgeApi(
     catInteracted: () => ipc.invoke(IPC_CHANNELS.CAT_INTERACTED),
 
     previewStartupGreeting: () => ipc.invoke(IPC_CHANNELS.PREVIEW_STARTUP_GREETING),
+
+    auditionCatVoice: (voiceId: CatVoiceId, voiceSpeed?: number) => {
+      if (!isValidCatVoiceId(voiceId)) {
+        return Promise.reject(new TypeError('Invalid voiceId'));
+      }
+      if (
+        voiceSpeed !== undefined &&
+        (typeof voiceSpeed !== 'number' ||
+          !Number.isFinite(voiceSpeed) ||
+          voiceSpeed < 0.75 ||
+          voiceSpeed > 1.35)
+      ) {
+        return Promise.reject(new TypeError('Invalid voiceSpeed'));
+      }
+      return ipc.invoke(IPC_CHANNELS.AUDITION_CAT_VOICE, voiceId, voiceSpeed);
+    },
+
+    getTrackingDiagnostics: () => ipc.invoke(IPC_CHANNELS.GET_TRACKING_DIAGNOSTICS),
+    getSpeechDiagnostics: () => ipc.invoke(IPC_CHANNELS.GET_SPEECH_DIAGNOSTICS),
 
     onAppStateChanged: (listener: (snapshot: CompanionAppStateSnapshot) => void) => {
       const wrapped = (

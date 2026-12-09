@@ -500,6 +500,8 @@ function createMockCompanionApi(
     notifyPetReady: vi.fn().mockResolvedValue(undefined),
     catInteracted: vi.fn().mockResolvedValue(snapshot),
     previewStartupGreeting: vi.fn().mockResolvedValue(null),
+    auditionCatVoice: vi.fn().mockResolvedValue(undefined),
+    getTrackingDiagnostics: vi.fn().mockResolvedValue(null),
     updateMonitorSettings: vi.fn().mockResolvedValue(activityData),
     openPetContextMenu: vi.fn().mockResolvedValue(undefined),
     onAppStateChanged: vi.fn(() => () => {}),
@@ -597,6 +599,14 @@ describe('COMPANION Phase 1 Dashboard UI & Real Activity Integration', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Test voice' }));
     expect(mockApi.testCatVoice).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Audition voice' }));
+    expect(mockApi.auditionCatVoice).toHaveBeenCalledWith('af_heart', 1.0);
+    fireEvent.change(screen.getByLabelText('Cat voice personality'), {
+      target: { value: 'af_bella' },
+    });
+    expect(mockApi.updateCatSoundSettings).toHaveBeenCalledWith({
+      voiceId: 'af_bella',
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Preview Cat greeting' }));
     expect(mockApi.previewStartupGreeting).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Test notification sound' }));

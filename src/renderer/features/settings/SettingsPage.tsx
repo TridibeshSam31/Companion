@@ -15,7 +15,13 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { AiProviderKind } from '@shared/types';
+import {
+  CAT_VOICE_OPTIONS,
+  VOICE_AUDITION_SENTENCE,
+  type AiProviderKind,
+  type CatVoiceId,
+} from '@shared/types';
+import { formatDurationSeconds } from '@shared/categories';
 import { useCompanionState } from '@renderer/app/CompanionStateContext';
 import { Card, CardHeader } from '@renderer/components/Card';
 import { MonitoringStatusPill } from '@renderer/components/StatusViews';
@@ -91,9 +97,15 @@ export const SettingsPage: React.FC = () => {
     catSoundSettings,
     updateCatSoundSettings,
     testCatVoice,
+    auditionCatVoice,
     testNotificationSound,
     triggerCatNotification,
     previewStartupGreeting,
+    voiceEngineActive,
+    trackingDiagnostics,
+    refreshTrackingDiagnostics,
+    speechDiagnostics,
+    refreshSpeechDiagnostics,
   } = useCompanionState();
 
   const [extensionIdInput, setExtensionIdInput] = useState('');
@@ -367,6 +379,148 @@ export const SettingsPage: React.FC = () => {
                 <option value={720}>12 hours</option>
                 <option value={1440}>Once per day</option>
               </select>
+            </div>
+          </div>
+
+          <ToggleRow
+            id="setting-return-greeting"
+            label="Inactivity return greetings (opt-in)"
+            description="When enabled, Cat may greet you softly after a long period of inactivity. Off by default for quiet background monitoring."
+            checked={catSoundSettings.returnGreetingEnabled}
+            onChange={(checked) =>
+              void updateCatSoundSettings({ returnGreetingEnabled: checked })
+            }
+            badgeText="OPT-IN"
+          />
+
+          <div className="grid gap-3 md:grid-cols-2">
+            <div className="rounded-xl border border-white/5 bg-surface-950/60 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <label
+                    htmlFor="setting-cat-voice-id"
+                    className="text-sm font-medium text-slate-100"
+                  >
+                    Cat voice personality
+                  </label>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    Active engine:{' '}
+                    <span className="font-mono text-orange-300">
+                      {voiceEngineActive === 'kokoro_neural'
+                        ? 'Kokoro-82M Neural Offline (Apache-2.0)'
+                        : voiceEngineActive === 'sapi_fallback'
+                          ? 'Windows SAPI5 Emergency Fallback'
+                          : 'Warming local neural model...'}
+                    </span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void auditionCatVoice(
+                      catSoundSettings.voiceId,
+                      catSoundSettings.voiceSpeed
+                    )
+                  }
+                  className="shrink-0 rounded-lg border border-orange-500/35 bg-orange-500/15 px-2.5 py-1 text-xs font-semibold text-orange-200 transition hover:bg-orange-500/25"
+                >
+                  Audition voice
+                </button>
+              </div>
+              <select
+                id="setting-cat-voice-id"
+                value={catSoundSettings.voiceId}
+                onChange={(e) =>
+                  void updateCatSoundSettings({
+                    voiceId: e.target.value as CatVoiceId,
+                  })
+                }
+                className="mt-2.5 w-full rounded-xl border border-white/10 bg-surface-900 px-3 py-1.5 text-xs text-slate-100 focus:border-orange-400 focus:outline-none"
+              >
+                {CAT_VOICE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label} ({opt.license})
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1.5 text-[11px] text-slate-400">
+                Audition line: &ldquo;{VOICE_AUDITION_SENTENCE}&rdquo;
+              </p>
+            </div>
+
+            <div className="space-y-3 rounded-xl border border-white/5 bg-surface-950/60 p-3.5">
+              <div>
+                <div className="flex items-center justify-between text-xs font-medium text-slate-200">
+                  <label htmlFor="setting-voice-speed">Speaking speed</label>
+                  <span className="font-mono text-orange-300">
+                    {catSoundSettings.voiceSpeed.toFixed(2)}×
+                  </span>
+                </div>
+                <input
+                  id="setting-voice-speed"
+                  type="range"
+                  min={0.8}
+                  max={1.25}
+                  step={0.05}
+                  value={catSoundSettings.voiceSpeed}
+                  onChange={(e) =>
+                    void updateCatSoundSettings({
+                      voiceSpeed: Number(e.target.value),
+                    })
+                  }
+                  className="mt-2 h-1.5 w-full cursor-pointer accent-orange-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label
+                    htmlFor="setting-response-cooldown"
+                    className="block text-[11px] text-slate-400"
+                  >
+                    Spoken cooldown
+                  </label>
+                  <select
+                    id="setting-response-cooldown"
+                    value={catSoundSettings.responseCooldownSeconds}
+                    onChange={(e) =>
+                      void updateCatSoundSettings({
+                        responseCooldownSeconds: Number(e.target.value),
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-white/10 bg-surface-900 px-2 py-1 font-mono text-xs text-slate-100"
+                  >
+                    <option value={0}>None (0s)</option>
+                    <option value={30}>30 seconds</option>
+                    <option value={45}>45 seconds (Default)</option>
+                    <option value={120}>2 minutes</option>
+                    <option value={300}>5 minutes</option>
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="setting-return-minutes"
+                    className="block text-[11px] text-slate-400"
+                  >
+                    Inactivity return
+                  </label>
+                  <select
+                    id="setting-return-minutes"
+                    value={catSoundSettings.inactivityReturnMinutes}
+                    onChange={(e) =>
+                      void updateCatSoundSettings({
+                        inactivityReturnMinutes: Number(e.target.value),
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-white/10 bg-surface-900 px-2 py-1 font-mono text-xs text-slate-100"
+                  >
+                    <option value={5}>5 minutes</option>
+                    <option value={15}>15 minutes (Default)</option>
+                    <option value={30}>30 minutes</option>
+                    <option value={60}>1 hour</option>
+                  </select>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -966,6 +1120,150 @@ export const SettingsPage: React.FC = () => {
           </dl>
         </Card>
       </div>
+
+      {trackingDiagnostics?.isDev && (
+        <Card className="border-white/10">
+          <CardHeader
+            title="Developer Tracking Diagnostics"
+            subtitle="Structured monitor & SQLite pipeline telemetry (dev mode only; zero window titles or private content)"
+            rightSlot={
+              <button
+                type="button"
+                onClick={() => void refreshTrackingDiagnostics()}
+                className="rounded-lg border border-white/10 bg-surface-800 px-2.5 py-1 text-xs font-medium text-orange-300 transition hover:border-orange-500/35"
+              >
+                Refresh
+              </button>
+            }
+          />
+          <div className="grid gap-3 text-xs sm:grid-cols-4">
+            <div className="rounded-xl border border-white/5 bg-surface-950/60 p-2.5">
+              <div className="text-slate-400">Active Session</div>
+              <div className="mt-1 font-mono font-semibold text-white">
+                {trackingDiagnostics.activeApplicationName ?? 'None'}
+              </div>
+            </div>
+            <div className="rounded-xl border border-white/5 bg-surface-950/60 p-2.5">
+              <div className="text-slate-400">Open Elapsed</div>
+              <div className="mt-1 font-mono font-semibold text-orange-300">
+                {formatDurationSeconds(trackingDiagnostics.currentSessionSeconds)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-white/5 bg-surface-950/60 p-2.5">
+              <div className="text-slate-400">Last Heartbeat</div>
+              <div className="mt-1 truncate font-mono text-slate-200">
+                {trackingDiagnostics.lastHeartbeatAt ?? '—'}
+              </div>
+            </div>
+            <div className="rounded-xl border border-white/5 bg-surface-950/60 p-2.5">
+              <div className="text-slate-400">Last SQLite Flush</div>
+              <div className="mt-1 truncate font-mono text-slate-200">
+                {trackingDiagnostics.lastPersistError ??
+                  trackingDiagnostics.lastPersistAt ??
+                  '—'}
+              </div>
+            </div>
+          </div>
+          {trackingDiagnostics.recentEvents.length > 0 && (
+            <div className="mt-3 max-h-40 space-y-1 overflow-y-auto rounded-xl border border-white/5 bg-surface-950/70 p-2.5 font-mono text-[11px] text-slate-300">
+              {trackingDiagnostics.recentEvents.slice(0, 12).map((evt) => (
+                <div key={evt.id} className="flex items-center justify-between gap-2">
+                  <span className="truncate">
+                    <span className="text-orange-300">[{evt.kind}]</span> {evt.summary}
+                    {evt.detail ? ` (${evt.detail})` : ''}
+                  </span>
+                  <span className="shrink-0 text-slate-500">
+                    {evt.timestamp.slice(11, 19)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      )}
+
+      {speechDiagnostics?.isDev && (
+        <Card className="border-white/10">
+          <CardHeader
+            title="Developer Speech Authority Diagnostics"
+            subtitle="Single-authority speech lifecycle, request gating & anti-duplication telemetry (dev mode only)"
+            rightSlot={
+              <button
+                type="button"
+                onClick={() => void refreshSpeechDiagnostics()}
+                className="rounded-lg border border-white/10 bg-surface-800 px-2.5 py-1 text-xs font-medium text-orange-300 transition hover:border-orange-500/35"
+              >
+                Refresh
+              </button>
+            }
+          />
+          <div className="grid gap-3 text-xs sm:grid-cols-4">
+            <div className="rounded-xl border border-white/5 bg-surface-950/60 p-2.5">
+              <div className="text-slate-400">Electron Instances</div>
+              <div className="mt-1 font-mono font-semibold text-white">
+                {speechDiagnostics.electronInstanceCount} ({speechDiagnostics.lifecycleState} / gen #{speechDiagnostics.lifecycleGenerationId})
+              </div>
+            </div>
+            <div className="rounded-xl border border-white/5 bg-surface-950/60 p-2.5">
+              <div className="text-slate-400">Active Provider</div>
+              <div className="mt-1 font-mono font-semibold text-orange-300">
+                {speechDiagnostics.activeVoiceProvider}
+              </div>
+            </div>
+            <div className="rounded-xl border border-white/5 bg-surface-950/60 p-2.5">
+              <div className="text-slate-400">Active Request</div>
+              <div className="mt-1 truncate font-mono text-slate-200">
+                {speechDiagnostics.activeRequestId
+                  ? `${speechDiagnostics.activeRequestId} (${speechDiagnostics.activeTriggerReason})`
+                  : 'Idle'}
+              </div>
+            </div>
+            <div className="rounded-xl border border-white/5 bg-surface-950/60 p-2.5">
+              <div className="text-slate-400">Queue / Listeners</div>
+              <div className="mt-1 font-mono text-slate-200">
+                q={speechDiagnostics.pendingQueueCount} / l={speechDiagnostics.registeredListenerCount}
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-3 grid gap-3 text-xs md:grid-cols-2">
+            <div className="rounded-xl border border-white/5 bg-surface-950/60 p-2.5">
+              <div className="text-slate-400">Last Spoken Request</div>
+              <div className="mt-1 truncate font-mono text-emerald-300">
+                {speechDiagnostics.lastSpokenRequest
+                  ? `${speechDiagnostics.lastSpokenRequest.requestId} [${speechDiagnostics.lastSpokenRequest.triggerReason}] via ${speechDiagnostics.lastSpokenRequest.provider}`
+                  : 'None yet'}
+              </div>
+            </div>
+            <div className="rounded-xl border border-white/5 bg-surface-950/60 p-2.5">
+              <div className="text-slate-400">Last Rejected Request</div>
+              <div className="mt-1 truncate font-mono text-rose-300">
+                {speechDiagnostics.lastRejectedRequest
+                  ? `${speechDiagnostics.lastRejectedRequest.requestId}: ${speechDiagnostics.lastRejectedRequest.reason} (${speechDiagnostics.lastRejectedRequest.triggerReason})`
+                  : 'None'}
+              </div>
+            </div>
+          </div>
+
+          {speechDiagnostics.recentEvents.length > 0 && (
+            <div className="mt-3 max-h-40 space-y-1 overflow-y-auto rounded-xl border border-white/5 bg-surface-950/70 p-2.5 font-mono text-[11px] text-slate-300">
+              {speechDiagnostics.recentEvents.slice(0, 12).map((evt) => (
+                <div key={evt.id} className="flex items-center justify-between gap-2">
+                  <span className="truncate">
+                    <span className="text-orange-300">[{evt.event}]</span>{' '}
+                    {evt.requestId ?? ''} {evt.triggerReason ?? ''}
+                    {evt.reason ? ` — ${evt.reason}` : ''}
+                    {evt.provider ? ` (${evt.provider})` : ''}
+                  </span>
+                  <span className="shrink-0 text-slate-500">
+                    {evt.timestamp.slice(11, 19)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      )}
     </div>
   );
 };
