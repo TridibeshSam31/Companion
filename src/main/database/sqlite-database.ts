@@ -263,6 +263,116 @@ export class CompanionSqliteDatabase {
     renameSync(tmpPath, this.dbPath);
   }
 
+  public selectAll<T extends Record<string, unknown>>(
+    sql: string,
+    params: SqlValue[] = []
+  ): T[] {
+    return this.queryAll<T>(sql, params);
+  }
+
+  public selectOne<T extends Record<string, unknown>>(
+    sql: string,
+    params: SqlValue[] = []
+  ): T | null {
+    return this.queryOne<T>(sql, params);
+  }
+
+  public executeSql(sql: string, params: SqlValue[] = []): void {
+    this.getDb().run(sql, params);
+    if (!this.inTransaction) {
+      this.persistToDisk();
+    }
+  }
+
+  public getApplicationsMetadataMap(): Map<
+    string,
+    { executableName: string; displayName: string }
+  > {
+    const rows = this.queryAll<{
+      id: string;
+      executable_name: string;
+      display_name: string;
+    }>('SELECT id, executable_name, display_name FROM applications');
+    const map = new Map<string, { executableName: string; displayName: string }>();
+    for (const row of rows) {
+      map.set(row.id, {
+        executableName: row.executable_name,
+        displayName: row.display_name,
+      });
+    }
+    return map;
+  }
+
+  public getSessionsOverlappingWindow(
+    startIso: string,
+    endIso: string
+  ): PersistedActivitySession[] {
+    const rows = this.queryAll<{
+      id: string;
+      application_id: string;
+      application_name: string;
+      process_id: number | null;
+      started_at: string;
+      ended_at: string | null;
+      duration_seconds: number;
+      session_type: SessionType;
+      end_reason: SessionEndReason | null;
+      created_at: string;
+      updated_at: string;
+    }>(
+      `SELECT * FROM activity_sessions
+       WHERE started_at < ? AND (ended_at IS NULL OR ended_at > ?)
+       ORDER BY started_at ASC`,
+      [endIso, startIso]
+    );
+    return rows.map((row) => ({
+      id: row.id,
+      applicationId: row.application_id,
+      applicationName: row.application_name,
+      processId: row.process_id,
+      startedAt: row.started_at,
+      endedAt: row.ended_at,
+      durationSeconds: row.duration_seconds,
+      sessionType: row.session_type,
+      endReason: row.end_reason,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    }));
+  }
+
+  public getBrowserSessionsOverlappingWindow(
+    startIso: string,
+    endIso: string
+  ): BrowserSessionRecord[] {
+    const rows = this.queryAll<{
+      id: string;
+      browser_name: string;
+      domain: string;
+      parent_activity_session_id: string;
+      started_at: string;
+      ended_at: string | null;
+      duration_seconds: number;
+      end_reason: SessionEndReason | null;
+      created_at: string;
+    }>(
+      `SELECT * FROM browser_sessions
+       WHERE started_at < ? AND (ended_at IS NULL OR ended_at > ?)
+       ORDER BY started_at ASC`,
+      [endIso, startIso]
+    );
+    return rows.map((row) => ({
+      id: row.id,
+      browserName: row.browser_name,
+      domain: row.domain,
+      parentActivitySessionId: row.parent_activity_session_id,
+      startedAt: row.started_at,
+      endedAt: row.ended_at,
+      durationSeconds: row.duration_seconds,
+      endReason: row.end_reason,
+      createdAt: row.created_at,
+    }));
+  }
+
   private queryAll<T extends Record<string, unknown>>(
     sql: string,
     params: SqlValue[] = []
@@ -1018,6 +1128,8 @@ export class CompanionSqliteDatabase {
       pet_visible: number;
       pet_x: number | null;
       pet_y: number | null;
+      review_time_local?: string;
+      last_dismissed_review_date?: string | null;
       created_at: string;
       updated_at: string;
     }>('SELECT * FROM user_settings WHERE id = 1');
@@ -1036,6 +1148,8 @@ export class CompanionSqliteDatabase {
       petVisible: row.pet_visible === 1,
       petX: row.pet_x,
       petY: row.pet_y,
+      reviewTimeLocal: row.review_time_local ?? '22:00',
+      lastDismissedReviewDate: row.last_dismissed_review_date ?? null,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -1052,6 +1166,8 @@ export class CompanionSqliteDatabase {
         | 'petVisible'
         | 'petX'
         | 'petY'
+        | 'reviewTimeLocal'
+        | 'lastDismissedReviewDate'
       >
     >
   ): PersistedUserSettings {
@@ -1071,6 +1187,8 @@ export class CompanionSqliteDatabase {
            pet_visible = ?,
            pet_x = ?,
            pet_y = ?,
+           review_time_local = ?,
+           last_dismissed_review_date = ?,
            updated_at = ?
        WHERE id = 1`,
       [
@@ -1081,6 +1199,8 @@ export class CompanionSqliteDatabase {
         next.petVisible ? 1 : 0,
         next.petX,
         next.petY,
+        next.reviewTimeLocal,
+        next.lastDismissedReviewDate,
         next.updatedAt,
       ]
     );

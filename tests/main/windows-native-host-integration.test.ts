@@ -100,16 +100,19 @@ describe('Real Windows Rust Binary & Native Messaging Pipe Integration', () => {
             parsed.type === 'heartbeat'
           ) {
             clearTimeout(timeout);
+            child.once('close', () => resolveTest());
             child.stdin.write(
               JSON.stringify({
                 protocol_version: 1,
-                type: 'shutdown',
+                command: 'shutdown',
               }) + '\n',
             );
+            child.stdin.end();
             setTimeout(() => {
-              if (!child.killed) child.kill();
-              resolveTest();
-            }, 150);
+              if (!child.killed) {
+                child.kill();
+              }
+            }, 400);
           }
         }
       });

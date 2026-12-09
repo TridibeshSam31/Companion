@@ -4,6 +4,7 @@ export type NavSection =
   | 'websites'
   | 'goals'
   | 'applications'
+  | 'review'
   | 'insights'
   | 'settings';
 
@@ -20,6 +21,7 @@ export type PetMood =
   | 'curious'
   | 'sleeping'
   | 'concerned'
+  | 'celebrating'
   | 'resting';
 
 export type MonitoringStatus =
@@ -157,6 +159,8 @@ export interface PersistedUserSettings {
   petVisible: boolean;
   petX: number | null;
   petY: number | null;
+  reviewTimeLocal: string;
+  lastDismissedReviewDate: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -313,10 +317,240 @@ export interface NotificationInvitationState {
   message: string;
 }
 
+export type TrackingCompleteness = 'none' | 'disabled' | 'partial' | 'complete';
+
+export type RecommendationStatus =
+  | 'pending'
+  | 'accepted'
+  | 'completed'
+  | 'dismissed'
+  | 'ignored';
+
+export type AiProviderKind = 'none' | 'openai';
+
+export type ReportGenerationStatus =
+  | 'pending'
+  | 'deterministic_only'
+  | 'ai_enriched'
+  | 'ai_failed';
+
+export interface DailyGoalProgressSummary {
+  goalId: string;
+  title: string;
+  category: ActivityCategory;
+  targetMinutes: number;
+  actualMinutes: number;
+  completionPercent: number;
+  remainingMinutes: number;
+  contributingSessions: number;
+  deltaFromPreviousDayMinutes: number | null;
+}
+
+export interface DailyAppMetric {
+  applicationId: string;
+  displayName: string;
+  executableName: string;
+  category: ActivityCategory;
+  activeMinutes: number;
+  sessionsCount: number;
+}
+
+export interface DailyDomainMetric {
+  domain: string;
+  displayName: string;
+  category: ActivityCategory;
+  activeMinutes: number;
+  sessionsCount: number;
+}
+
+export interface DailyHabitMetrics {
+  applicationSwitches: number;
+  longestActiveSessionMinutes: number;
+  idlePeriodsCount: number;
+  browserActiveMinutes: number;
+  learningDistributionByBlock: {
+    morning: number;
+    afternoon: number;
+    evening: number;
+    night: number;
+  };
+  entertainmentDistributionByBlock: {
+    morning: number;
+    afternoon: number;
+    evening: number;
+    night: number;
+  };
+}
+
+export interface DailyReportComparison {
+  previousReportDate: string | null;
+  activeMinutesDelta: number | null;
+  learningMinutesDelta: number | null;
+  productiveMinutesDelta: number | null;
+  entertainmentMinutesDelta: number | null;
+  idleMinutesDelta: number | null;
+}
+
+export interface DailyReportMetrics {
+  reportDate: string;
+  timezone: string;
+  trackingCompleteness: TrackingCompleteness;
+  totalTrackedMinutes: number;
+  activeMinutes: number;
+  idleMinutes: number;
+  lockedMinutes: number;
+  browserActiveMinutes: number;
+  categoriesMinutes: CategoryBreakdownTotals;
+  goals: DailyGoalProgressSummary[];
+  topApplications: DailyAppMetric[];
+  topBrowsers: DailyAppMetric[];
+  topDomains: DailyDomainMetric[];
+  habits: DailyHabitMetrics;
+  comparisonWithPreviousDay: DailyReportComparison;
+}
+
+export interface InsightHighlight {
+  title: string;
+  description: string;
+  evidenceMetric: string;
+}
+
+export interface InsightImprovement {
+  title: string;
+  description: string;
+  suggestion: string;
+}
+
+export interface TomorrowSuggestion {
+  title: string;
+  action: string;
+  reason: string;
+}
+
+export interface AiStructuredInsights {
+  summary: string;
+  highlights: InsightHighlight[];
+  improvements: InsightImprovement[];
+  tomorrowSuggestions: TomorrowSuggestion[];
+}
+
+export interface ReportRecommendation {
+  id: string;
+  reportId: string;
+  title: string;
+  description: string;
+  action: string;
+  status: RecommendationStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DailyReport {
+  id: string;
+  reportDate: string;
+  timezone: string;
+  generationStatus: ReportGenerationStatus;
+  generatedAt: string;
+  activeMinutes: number;
+  idleMinutes: number;
+  lockedMinutes: number;
+  productiveMinutes: number;
+  learningMinutes: number;
+  entertainmentMinutes: number;
+  communicationMinutes: number;
+  neutralMinutes: number;
+  unknownMinutes: number;
+  goalCompletionSummary: DailyGoalProgressSummary[];
+  metrics: DailyReportMetrics;
+  aiSummary: string | null;
+  aiInsights: AiStructuredInsights | null;
+  aiProvider: string | null;
+  aiModel: string | null;
+  aiError: string | null;
+  isMissedRecovery: boolean;
+  recommendations: ReportRecommendation[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WeeklyDailyPoint {
+  reportDate: string;
+  activeMinutes: number;
+  learningMinutes: number;
+  productiveMinutes: number;
+  entertainmentMinutes: number;
+  trackingCompleteness: TrackingCompleteness;
+}
+
+export interface WeeklyMetrics {
+  weekStartDate: string;
+  weekEndDate: string;
+  timezone: string;
+  daysWithData: number;
+  completeDays: number;
+  partialDays: number;
+  disabledDays: number;
+  missingDays: number;
+  hasSufficientTrendData: boolean;
+  totalActiveMinutes: number;
+  averageDailyActiveMinutes: number;
+  learningMinutes: number;
+  productiveMinutes: number;
+  entertainmentMinutes: number;
+  communicationMinutes: number;
+  neutralMinutes: number;
+  unknownMinutes: number;
+  goalCompletionRatePercent: number;
+  topApplications: DailyAppMetric[];
+  topDomains: DailyDomainMetric[];
+  dailyBreakdown: WeeklyDailyPoint[];
+  previousWeekActiveMinutesDelta: number | null;
+  previousWeekLearningMinutesDelta: number | null;
+}
+
+export interface WeeklyReport {
+  id: string;
+  weekStartDate: string;
+  weekEndDate: string;
+  timezone: string;
+  metrics: WeeklyMetrics;
+  aiSummary: string | null;
+  aiInsights: AiStructuredInsights | null;
+  generatedAt: string;
+}
+
+export interface AiSettings {
+  id: number;
+  provider: AiProviderKind;
+  model: string;
+  enabled: boolean;
+  consentGiven: boolean;
+  consentUpdatedAt: string | null;
+  hasApiKey: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AiSettingsUpdateInput {
+  provider?: AiProviderKind;
+  model?: string;
+  enabled?: boolean;
+  consentGiven?: boolean;
+}
+
+export interface InsightsTrendFilter {
+  preset: 'today' | 'yesterday' | 'last7days' | 'last30days' | 'custom';
+  startDate?: string;
+  endDate?: string;
+}
+
 export interface CompanionAppStateSnapshot {
   petVisible: boolean;
   petMood: PetMood;
+  petMessage?: string | null;
   invitationDismissed: boolean;
+  pendingReviewDate?: string | null;
+  dailyReviewAvailable?: boolean;
   activeSection: NavSection;
   monitoringStatus: MonitoringStatus;
   trackingEnabled: boolean;

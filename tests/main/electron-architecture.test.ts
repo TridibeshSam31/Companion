@@ -434,6 +434,6 @@ describe('IPC Validation, Preload Bridge, & Notification Coordinator', () => {
     coordinator.acceptInvitation();
     expect(coordinator.isInvitationDismissed()).toBe(true);
     expect(coordinator.getPetMood()).toBe('happy');
-    expect(coordinator.getActiveSection()).toBe('overview');
+    expect(coordinator.getActiveSection()).toBe('review');
   });
 });

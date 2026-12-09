@@ -2,9 +2,16 @@ import type {
   ActivityCategory,
   ActivityDashboardData,
   ActivityFilterOptions,
+  AiSettings,
+  AiSettingsUpdateInput,
   CompanionAppStateSnapshot,
+  DailyReport,
+  InsightsTrendFilter,
   NavSection,
   PetMood,
+  RecommendationStatus,
+  ReportRecommendation,
+  WeeklyReport,
 } from './types';
 import { VALID_ACTIVITY_CATEGORIES } from './categories';
 import { isValidNormalizedDomain } from './domain';
@@ -40,11 +47,25 @@ export const IPC_CHANNELS = {
   DELETE_GOAL: 'companion:delete-goal',
   SET_GOAL_MAPPINGS: 'companion:set-goal-mappings',
   REGISTER_NATIVE_HOST: 'companion:register-native-host',
+  // Phase 3 Daily Review, Insights, Recommendations & AI Settings channels
+  GENERATE_DAILY_REPORT: 'companion:generate-daily-report',
+  GET_DAILY_REPORTS: 'companion:get-daily-reports',
+  GET_DAILY_REPORT: 'companion:get-daily-report',
+  GENERATE_WEEKLY_REPORT: 'companion:generate-weekly-report',
+  GET_WEEKLY_REPORTS: 'companion:get-weekly-reports',
+  UPDATE_RECOMMENDATION_STATUS: 'companion:update-recommendation-status',
+  GET_AI_SETTINGS: 'companion:get-ai-settings',
+  UPDATE_AI_SETTINGS: 'companion:update-ai-settings',
+  SET_AI_API_KEY: 'companion:set-ai-api-key',
+  CLEAR_AI_API_KEY: 'companion:clear-ai-api-key',
+  DELETE_AI_REPORTS: 'companion:delete-ai-reports',
+  UPDATE_REVIEW_TIME: 'companion:update-review-time',
   // Main -> Renderer push channels
   APP_STATE_CHANGED: 'companion:app-state-changed',
   DASHBOARD_NAVIGATE_EVENT: 'companion:dashboard-navigate',
   INVITATION_TRIGGERED_EVENT: 'companion:invitation-triggered',
   ACTIVITY_DATA_UPDATED: 'companion:activity-data-updated',
+  DAILY_REPORT_UPDATED: 'companion:daily-report-updated',
 } as const;
 
 export const VALID_NAV_SECTIONS: readonly NavSection[] = [
@@ -53,6 +74,7 @@ export const VALID_NAV_SECTIONS: readonly NavSection[] = [
   'websites',
   'goals',
   'applications',
+  'review',
   'insights',
   'settings',
 ];
@@ -62,6 +84,7 @@ export const VALID_PET_MOODS: readonly PetMood[] = [
   'curious',
   'sleeping',
   'concerned',
+  'celebrating',
   'resting',
 ];
 
@@ -294,6 +317,50 @@ export function isValidActivityFilters(value: unknown): value is ActivityFilterO
   );
 }
 
+export function isValidLocalDateString(value: unknown): value is string {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+}
+
+export function isValidReviewTimeLocal(value: unknown): value is string {
+  return (
+    typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.trim())
+  );
+}
+
+export function isValidRecommendationStatus(
+  value: unknown
+): value is RecommendationStatus {
+  return (
+    value === 'pending' ||
+    value === 'accepted' ||
+    value === 'completed' ||
+    value === 'dismissed' ||
+    value === 'ignored'
+  );
+}
+
+export function isValidAiSettingsUpdate(
+  value: unknown
+): value is AiSettingsUpdateInput {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const c = value as Record<string, unknown>;
+  if (c.provider !== undefined && c.provider !== 'none' && c.provider !== 'openai') {
+    return false;
+  }
+  if (c.model !== undefined && (typeof c.model !== 'string' || !c.model.trim())) {
+    return false;
+  }
+  if (c.enabled !== undefined && typeof c.enabled !== 'boolean') {
+    return false;
+  }
+  if (c.consentGiven !== undefined && typeof c.consentGiven !== 'boolean') {
+    return false;
+  }
+  return true;
+}
+
 export interface CompanionBridgeApi {
   openDashboard: (section?: NavSection) => Promise<CompanionAppStateSnapshot>;
   navigateDashboard: (section: NavSection) => Promise<CompanionAppStateSnapshot>;
@@ -337,6 +404,25 @@ export interface CompanionBridgeApi {
     manifestPath: string;
     message: string;
   }>;
+  // Phase 3 IPC methods
+  generateDailyReport: (
+    reportDate?: string,
+    options?: { forceRegenerate?: boolean }
+  ) => Promise<DailyReport>;
+  getDailyReports: (limit?: number, filter?: InsightsTrendFilter) => Promise<DailyReport[]>;
+  getDailyReport: (reportDate: string) => Promise<DailyReport | null>;
+  generateWeeklyReport: (weekStartDate?: string) => Promise<WeeklyReport>;
+  getWeeklyReports: (limit?: number) => Promise<WeeklyReport[]>;
+  updateRecommendationStatus: (
+    recommendationId: string,
+    status: RecommendationStatus
+  ) => Promise<ReportRecommendation>;
+  getAiSettings: () => Promise<AiSettings>;
+  updateAiSettings: (input: AiSettingsUpdateInput) => Promise<AiSettings>;
+  setAiApiKey: (apiKey: string) => Promise<AiSettings>;
+  clearAiApiKey: () => Promise<AiSettings>;
+  deleteAiReports: () => Promise<{ clearedCount: number }>;
+  updateReviewTime: (reviewTimeLocal: string) => Promise<ActivityDashboardData>;
   onAppStateChanged: (
     listener: (snapshot: CompanionAppStateSnapshot) => void
   ) => () => void;
@@ -345,4 +431,5 @@ export interface CompanionBridgeApi {
   onActivityDataUpdated: (
     listener: (data: ActivityDashboardData) => void
   ) => () => void;
+  onDailyReportUpdated: (listener: (report: DailyReport) => void) => () => void;
 }

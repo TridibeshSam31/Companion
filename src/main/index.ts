@@ -1,4 +1,4 @@
-import { app, Menu, session } from 'electron';
+import { Notification, app, Menu, session } from 'electron';
 import { join, resolve } from 'node:path';
 import {
   IPC_CHANNELS,
@@ -13,6 +13,8 @@ import type {
   ActivityDashboardData,
   ActivityFilterOptions,
   CompanionAppStateSnapshot,
+  DailyReport,
+  InsightsTrendFilter,
   NavSection,
   PetMood,
 } from '@shared/types';
@@ -26,6 +28,7 @@ import {
   registerNativeMessagingHostWindows,
   resolveNativeHostBinaryPath,
 } from './browser/native-host-registration';
+import { ReportsRepository } from './database/reports-repository';
 import { CompanionSqliteDatabase } from './database/sqlite-database';
 import { registerIpcHandlers, type CompanionIpcController } from './ipc';
 import {
@@ -34,6 +37,16 @@ import {
 } from './monitoring/activity-monitor-service';
 import { NotificationCoordinator } from './notifications/notification-manager';
 import { PetStateManager } from './pet/pet-state-manager';
+import { AiProviderFactory } from './services/ai/ai-provider.factory';
+import { SecureCredentialStore } from './services/ai/credential-store';
+import { InsightGeneratorService } from './services/ai/insight-generator.service';
+import { DailyAggregationService } from './services/analytics/daily-aggregation.service';
+import {
+  formatLocalDateKey,
+  getSystemTimezone,
+  shiftLocalDateKey,
+} from './services/analytics/time-normalization.service';
+import { DailyReviewSchedulerService } from './services/review/daily-review-scheduler.service';
 import { TrayManager } from './tray/tray-manager';
 import { DashboardWindowManager } from './windows/dashboard-window';
 import { PetWindowManager } from './windows/pet-window';
@@ -55,6 +68,12 @@ const coordinator = new NotificationCoordinator();
 const petStateManager = new PetStateManager();
 
 let db: CompanionSqliteDatabase | null = null;
+let reportsRepo: ReportsRepository | null = null;
+let dailyAggregationService: DailyAggregationService | null = null;
+let insightGeneratorService: InsightGeneratorService | null = null;
+let reviewSchedulerService: DailyReviewSchedulerService | null = null;
+const credentialStore = new SecureCredentialStore();
+const celebratedGoalKeys = new Set<string>();
 let activityService: ActivityMonitorService | null = null;
 let browserPipeServer: BrowserPipeServer | null = null;
 let trayManager: TrayManager | null = null;
@@ -83,6 +102,7 @@ function broadcastAppState(): CompanionAppStateSnapshot {
   const settings = db?.getUserSettings();
   const petMood = petStateManager.getMood();
   coordinator.setPetMood(petMood);
+  coordinator.setPetMessage(petStateManager.getMessage());
 
   const snapshot = coordinator.toSnapshot(
     petManager?.isVisible() ?? false,
@@ -102,7 +122,28 @@ function broadcastAppState(): CompanionAppStateSnapshot {
   return snapshot;
 }
 
+function broadcastDailyReport(report: DailyReport): void {
+  for (const win of [dashboardManager?.getWindow(), petManager?.getWindow()]) {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send(IPC_CHANNELS.DAILY_REPORT_UPDATED, report);
+    }
+  }
+}
+
 function broadcastActivityData(data: ActivityDashboardData): void {
+  const todayKey = formatLocalDateKey();
+  for (const goal of data.goals) {
+    const milestoneKey = `${todayKey}:${goal.id}`;
+    if (
+      !celebratedGoalKeys.has(milestoneKey) &&
+      goal.trackedSecondsToday >= goal.targetMinutes * 60 &&
+      goal.targetMinutes > 0
+    ) {
+      celebratedGoalKeys.add(milestoneKey);
+      petStateManager.triggerGoalMilestone(goal.title);
+    }
+  }
+
   broadcastAppState();
   browserPipeServer?.broadcastStatus(buildBrowserStatusPush());
   for (const win of [dashboardManager?.getWindow(), petManager?.getWindow()]) {
@@ -160,12 +201,15 @@ const controller: CompanionIpcController = {
   },
   dismissInvitation: () => {
     coordinator.dismissInvitationForSession();
+    const pendingDate =
+      coordinator.getPendingReviewDate() ?? formatLocalDateKey();
+    db?.updateUserSettings({ lastDismissedReviewDate: pendingDate });
     return broadcastAppState();
   },
   acceptInvitation: () => {
     coordinator.acceptInvitation();
     petStateManager.triggerWakeUpReaction();
-    dashboardManager?.openOrFocus('overview');
+    dashboardManager?.openOrFocus('review');
     return broadcastAppState();
   },
   triggerDemoInvitation: () => {
@@ -284,6 +328,105 @@ const controller: CompanionIpcController = {
     }
     return result;
   },
+  generateDailyReport: async (reportDate?: string, options?: { forceRegenerate?: boolean }) => {
+    if (!insightGeneratorService) {
+      throw new Error('Insight generator is not initialized');
+    }
+    const targetDate = reportDate ?? formatLocalDateKey();
+    const report = await insightGeneratorService.generateDailyReport(
+      targetDate,
+      options
+    );
+    petStateManager.setDailyReviewReady(report.reportDate);
+    coordinator.markDailyReviewAvailable(report.reportDate, false);
+    broadcastDailyReport(report);
+    broadcastAppState();
+    return report;
+  },
+  getDailyReports: (limit?: number, filter?: InsightsTrendFilter) => {
+    if (!reportsRepo) {
+      return [];
+    }
+    let startDate = filter?.startDate;
+    let endDate = filter?.endDate;
+    const todayKey = formatLocalDateKey();
+    if (filter?.preset === 'today') {
+      startDate = todayKey;
+      endDate = todayKey;
+    } else if (filter?.preset === 'yesterday') {
+      const yest = shiftLocalDateKey(todayKey, -1);
+      startDate = yest;
+      endDate = yest;
+    } else if (filter?.preset === 'last7days') {
+      startDate = shiftLocalDateKey(todayKey, -6);
+      endDate = todayKey;
+    } else if (filter?.preset === 'last30days') {
+      startDate = shiftLocalDateKey(todayKey, -29);
+      endDate = todayKey;
+    }
+    return reportsRepo.listDailyReports({ limit, startDate, endDate });
+  },
+  getDailyReport: (reportDate: string) => {
+    return reportsRepo?.getDailyReportByDate(reportDate) ?? null;
+  },
+  generateWeeklyReport: async (weekStartDate?: string) => {
+    if (!insightGeneratorService) {
+      throw new Error('Insight generator is not initialized');
+    }
+    return insightGeneratorService.generateWeeklyReport(
+      weekStartDate ?? formatLocalDateKey()
+    );
+  },
+  getWeeklyReports: (limit?: number) => {
+    return reportsRepo?.listWeeklyReports(limit) ?? [];
+  },
+  updateRecommendationStatus: (recommendationId, status) => {
+    if (!reportsRepo) {
+      throw new Error('Reports repository is not initialized');
+    }
+    return reportsRepo.updateRecommendationStatus(recommendationId, status);
+  },
+  getAiSettings: () => {
+    if (!reportsRepo) {
+      throw new Error('Reports repository is not initialized');
+    }
+    return reportsRepo.getAiSettings();
+  },
+  updateAiSettings: (input) => {
+    if (!reportsRepo) {
+      throw new Error('Reports repository is not initialized');
+    }
+    return reportsRepo.updateAiSettings(input);
+  },
+  setAiApiKey: (apiKey: string) => {
+    if (!reportsRepo) {
+      throw new Error('Reports repository is not initialized');
+    }
+    const encrypted = credentialStore.encryptSecret(apiKey);
+    return reportsRepo.setEncryptedApiKey(encrypted);
+  },
+  clearAiApiKey: () => {
+    if (!reportsRepo) {
+      throw new Error('Reports repository is not initialized');
+    }
+    return reportsRepo.setEncryptedApiKey(null);
+  },
+  deleteAiReports: () => {
+    if (!reportsRepo) {
+      return { clearedCount: 0 };
+    }
+    const clearedCount = reportsRepo.deleteAiReports();
+    return { clearedCount };
+  },
+  updateReviewTime: (reviewTimeLocal: string) => {
+    if (!db || !activityService) {
+      throw new Error('Database is not initialized');
+    }
+    db.updateUserSettings({ reviewTimeLocal });
+    const data = activityService.getDashboardData();
+    broadcastActivityData(data);
+    return data;
+  },
   openPetContextMenu: () => {
     const petWin = petManager?.getWindow();
     if (!petWin || petWin.isDestroyed()) {
@@ -345,6 +488,76 @@ async function initializeCompanionApp(): Promise<void> {
   db = new CompanionSqliteDatabase(dbPath);
   await db.initialize();
   const initialSettings = db.getUserSettings();
+  reportsRepo = new ReportsRepository(db);
+
+  dailyAggregationService = new DailyAggregationService({
+    getSessionsOverlappingWindow: (startIso, endIso) =>
+      db!.getSessionsOverlappingWindow(startIso, endIso),
+    getBrowserSessionsOverlappingWindow: (startIso, endIso) =>
+      db!.getBrowserSessionsOverlappingWindow(startIso, endIso),
+    getApplicationsMetadataMap: () => db!.getApplicationsMetadataMap(),
+    getClassifications: () => db!.getClassifications(),
+    getDomainRules: () => db!.getDomainRules(),
+    getGoals: (startIso, nowIso) => db!.getGoals(startIso, nowIso),
+    isTrackingEnabled: () => db!.getUserSettings().trackingEnabled,
+    getDailyReportByDate: (dateKey) =>
+      reportsRepo?.getDailyReportByDate(dateKey) ?? null,
+  });
+
+  const providerFactory = new AiProviderFactory({
+    credentialStore,
+    getEncryptedApiKey: () => reportsRepo?.getEncryptedApiKey() ?? null,
+  });
+
+  insightGeneratorService = new InsightGeneratorService({
+    reportsRepo,
+    dailyAggregation: dailyAggregationService,
+    providerFactory,
+    timezoneProvider: getSystemTimezone,
+  });
+
+  reviewSchedulerService = new DailyReviewSchedulerService({
+    reportsRepo,
+    insightGenerator: insightGeneratorService,
+    hasActivityOnDate: (_dateKey, startIso, endIso) =>
+      (db?.getSessionsOverlappingWindow(startIso, endIso).length ?? 0) > 0,
+    isTrackingEnabled: () => db?.getUserSettings().trackingEnabled ?? true,
+    getReviewTimeLocal: () => db?.getUserSettings().reviewTimeLocal ?? '22:00',
+    getLastDismissedReviewDate: () =>
+      db?.getUserSettings().lastDismissedReviewDate ?? null,
+    onReportGenerated: (report, notifyUser) => {
+      petStateManager.setDailyReviewReady(report.reportDate);
+      coordinator.markDailyReviewAvailable(report.reportDate, notifyUser);
+      broadcastDailyReport(report);
+      if (notifyUser) {
+        const dash = dashboardManager?.getWindow();
+        if (dash && !dash.isDestroyed()) {
+          dash.webContents.send(IPC_CHANNELS.INVITATION_TRIGGERED_EVENT);
+        }
+      }
+      broadcastAppState();
+    },
+    onReportFailed: (_dateKey, errorMsg) => {
+      petStateManager.setReportFailed(errorMsg);
+      broadcastAppState();
+    },
+    onNotificationClick: () => {
+      coordinator.acceptInvitation();
+      dashboardManager?.openOrFocus('review');
+      broadcastAppState();
+    },
+    desktopNotification: {
+      isSupported: () => Notification.isSupported(),
+      showReviewReadyNotification: (opts) => {
+        const notification = new Notification({
+          title: opts.title,
+          body: opts.body,
+        });
+        notification.on('click', () => opts.onClick());
+        notification.show();
+      },
+    },
+  });
 
   activityService = new ActivityMonitorService({
     db,
@@ -425,11 +638,13 @@ async function initializeCompanionApp(): Promise<void> {
   dashboardManager.openOrFocus('overview');
 
   await activityService.start();
+  reviewSchedulerService.start();
   broadcastAppState();
 }
 
 function performGracefulShutdown(): void {
   isQuitting = true;
+  reviewSchedulerService?.stop();
   void browserPipeServer?.stop();
   activityService?.shutdown();
   trayManager?.destroy();

@@ -406,7 +406,7 @@ export const INITIAL_DEMO_SETTINGS: DemoSettings = {
 export const INITIAL_NOTIFICATION_INVITATION: NotificationInvitationState = {
   visible: true,
   dismissedForSession: false,
-  title: 'Daily Review Invitation (Demo)',
+  title: 'Daily Review Ready',
   message:
-    "Hey! I've been keeping track of your progress today. Would you like to see how you've been doing?",
+    'Hey! Your day is ready for a little review. Want to see how things went?',
 };

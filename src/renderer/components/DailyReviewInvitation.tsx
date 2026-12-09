@@ -2,10 +2,14 @@ import React from 'react';
 import { BellRing, Sparkles } from 'lucide-react';
 import { useCompanionState } from '@renderer/app/CompanionStateContext';
 import { OrangeCatSvg } from '@renderer/features/pet/OrangeCatSvg';
-import { DemoBadge } from './Badge';
 
 export const DailyReviewInvitation: React.FC = () => {
-  const { invitation, acceptInvitation, dismissInvitation } = useCompanionState();
+  const {
+    invitation,
+    pendingReviewDate,
+    acceptInvitation,
+    dismissInvitation,
+  } = useCompanionState();
 
   if (!invitation.visible || invitation.dismissedForSession) {
     return null;
@@ -27,13 +31,18 @@ export const DailyReviewInvitation: React.FC = () => {
                 <BellRing className="h-3.5 w-3.5" aria-hidden="true" />
                 {invitation.title}
               </span>
-              <DemoBadge label="UI PREVIEW" />
+              {pendingReviewDate && (
+                <span className="rounded-full border border-orange-500/30 bg-orange-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-orange-200">
+                  {pendingReviewDate}
+                </span>
+              )}
             </div>
             <p className="mt-1 text-sm font-medium text-slate-100">
               {invitation.message}
             </p>
             <p className="mt-0.5 text-xs text-slate-400">
-              Preview invitation UI — scheduled 10 PM reflection reports arrive in Phase 3.
+              Your local activity summary is ready. Dismissing with &ldquo;Later&rdquo;
+              pauses tonight&apos;s reminder without stopping tracking.
             </p>
           </div>
         </div>

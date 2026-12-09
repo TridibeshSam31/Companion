@@ -1,31 +1,26 @@
 # COMPANION — Phase Roadmap
 
-> **Status:** **Phases 0, 1, and 2** are implemented in this repository. Phases 3–4 are future specifications and must **not** be started without explicit approval.
+> **Status:** **Phases 0, 1, 2, and 3** are implemented in this repository. **Phase 4** is planned and must **not** be started without explicit approval.
 
 ---
 
 ## Phase 0 — Desktop Foundation & Interactive Prototype (COMPLETED)
-- Hardened Electron dual-window architecture (Floating Pet + Singleton Dashboard), TrayManager, and Windows display clamping.
-- Custom animated SVG/CSS orange cat pet and 6-section React + Tailwind dark dashboard.
-- Daily review invitation interaction UI (`Show me` / `Later`).
+- Hardened Electron dual-window architecture (`contextIsolation`, `sandbox`, `nodeIntegration: false`, strict CSP), TrayManager, and animated orange cat mascot.
 
 ## Phase 1 — Local Persistence & Windows Activity Intelligence (COMPLETED)
-- Native Rust Windows sidecar (`native/activity-monitor/`) for foreground executable/PID, idle (`60s` default), lock/unlock, and sleep/wake events.
-- Versioned JSON Lines protocol (`docs/PROTOCOL.md`), SQLite v1 persistence (`companion.db`), deterministic `SessionEngine`, and crash recovery.
-- Enhanced orange cat mascot (`happy`, `curious`, `sleeping`, `concerned`, `resting`), persisted position, and context menu.
+- Rust Windows sidecar (`native/activity-monitor/`), JSON Lines protocol, SQLite v1 persistence, crash recovery, and deterministic `SessionEngine`.
 
-## Phase 2 — Browser Intelligence, Domain Tracking & Classification (CURRENT — COMPLETED)
-- Chrome Manifest V3 extension (`extension/`) tracking focused, active, non-incognito normalized hostnames only + companion popup UI.
-- Rust Native Messaging Host (`native/native-host/`) + 32-byte token-authenticated Windows Named Pipe (`BrowserPipeServer`) + HKCU registry registration.
-- SQLite v2 migrations (`browser_sessions`, `domain_rules`, `browser_connections`, `activity_classifications`, `goals`, `goal_mappings`), parent-child attribution (`BrowserSessionEngine` without double counting), 4-tier classification engine, and exclusive goal mapping.
-- Dashboard `Websites` page, unified `Activity` timeline with nested browser domains & filters, `Applications` classification & browser domain inspector, persisted `Goals` with mappings, and `Settings` browser privacy/exclusion/clear-history controls.
+## Phase 2 — Browser Intelligence, Domain Tracking & Classification (COMPLETED)
+- Chrome MV3 extension (`extension/`), Rust Native Messaging Host (`native/native-host/` with `OverlappedPipe`), authenticated Named Pipe, parent-child domain attribution, 4-tier classification, and explicit goal mappings.
+
+## Phase 3 — Personal Intelligence, AI Insights & Daily Review Engine (CURRENT — COMPLETED)
+- Deterministic daily & weekly analytics (`src/main/services/analytics/`) and SQLite v3 tables (`daily_reports`, `weekly_reports`, `report_recommendations`, `ai_settings`).
+- Configurable 22:00 local Daily Review scheduler with missed-report recovery, Windows notification adapter, and duplicate prevention.
+- Provider-independent opt-in AI insights (`src/main/services/ai/`), Windows DPAPI credential storage (`safeStorage`), evidence/tone validation, and top-3 recommendation ranking with feedback tracking.
+- Context-aware pet (`celebrating` goal milestones + review/error messages), dedicated `Daily Review` page, weekly/multi-day `Insights` page, and opt-in AI & privacy controls in `Settings`.
 
 ---
 
-## Phase 3 — Scheduled Reflection & AI Insights (FUTURE)
-- Configurable evening review reminder (e.g., 10:00 PM) triggered natively with pet animation + notification prompt.
-- Opt-in AI/LLM reflection synthesis generating structured daily insights strictly from local aggregated summaries (never automatic without user consent).
-
 ## Phase 4 — Packaging, Auto-Update & Release Polish (FUTURE)
-- Signed Windows installer (`electron-builder` NSIS/MSIX) automatically registering the Native Messaging Host and removing it on uninstall.
-- Auto-update, accessibility audit, and release hardening.
+- Signed Windows installer (`electron-builder` NSIS/MSIX) registering Chrome Native Messaging Host cleanly during setup/uninstall.
+- Auto-update, Chrome Web Store publishing, accessibility audit, and performance profiling.

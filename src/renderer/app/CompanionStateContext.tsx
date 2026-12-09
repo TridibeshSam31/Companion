@@ -10,12 +10,18 @@ import type {
   ActivityCategory,
   ActivityDashboardData,
   ActivityFilterOptions,
+  AiSettings,
+  AiSettingsUpdateInput,
   CompanionAppStateSnapshot,
+  DailyReport,
   DemoSettings,
+  InsightsTrendFilter,
   NavSection,
   NotificationInvitationState,
   PersistedGoalItem,
   PetMood,
+  RecommendationStatus,
+  WeeklyReport,
 } from '@shared/types';
 import type {
   ClassificationUpdateInput,
@@ -79,6 +85,8 @@ function createEmptyActivityData(
       petVisible: true,
       petX: null,
       petY: null,
+      reviewTimeLocal: '22:00',
+      lastDismissedReviewDate: null,
       createdAt: nowIso,
       updatedAt: nowIso,
     },
@@ -126,6 +134,31 @@ export interface CompanionContextValue {
   registerNativeHost: (
     extensionId: string
   ) => Promise<{ ok: boolean; manifestPath: string; message: string }>;
+  // Phase 3 intelligence & reports
+  petMessage: string | null;
+  pendingReviewDate: string | null;
+  dailyReports: DailyReport[];
+  currentDailyReport: DailyReport | null;
+  weeklyReports: WeeklyReport[];
+  aiSettings: AiSettings | null;
+  isGeneratingReport: boolean;
+  reportError: string | null;
+  generateDailyReport: (
+    reportDate?: string,
+    options?: { forceRegenerate?: boolean }
+  ) => Promise<DailyReport | null>;
+  loadDailyReports: (filter?: InsightsTrendFilter) => Promise<void>;
+  loadDailyReport: (reportDate: string) => Promise<void>;
+  generateWeeklyReport: (weekStartDate?: string) => Promise<WeeklyReport | null>;
+  updateRecommendationStatus: (
+    recommendationId: string,
+    status: RecommendationStatus
+  ) => Promise<void>;
+  updateAiSettings: (input: AiSettingsUpdateInput) => Promise<void>;
+  setAiApiKey: (apiKey: string) => Promise<void>;
+  clearAiApiKey: () => Promise<void>;
+  deleteAiReports: () => Promise<number>;
+  updateReviewTime: (reviewTimeLocal: string) => Promise<void>;
 }
 
 const CompanionStateContext = createContext<CompanionContextValue | null>(null);
@@ -144,6 +177,14 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
     ...INITIAL_DEMO_SETTINGS,
   }));
   const [petMood, setPetMoodState] = useState<PetMood>('resting');
+  const [petMessage, setPetMessage] = useState<string | null>(null);
+  const [pendingReviewDate, setPendingReviewDate] = useState<string | null>(null);
+  const [dailyReports, setDailyReports] = useState<DailyReport[]>([]);
+  const [currentDailyReport, setCurrentDailyReport] = useState<DailyReport | null>(null);
+  const [weeklyReports, setWeeklyReports] = useState<WeeklyReport[]>([]);
+  const [aiSettings, setAiSettings] = useState<AiSettings | null>(null);
+  const [isGeneratingReport, setIsGeneratingReport] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
   const [invitation, setInvitation] = useState<NotificationInvitationState>(() => ({
     ...INITIAL_NOTIFICATION_INVITATION,
   }));
@@ -166,6 +207,8 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       petVisible: snapshot.petVisible,
     }));
     setPetMoodState(snapshot.petMood);
+    setPetMessage(snapshot.petMessage ?? null);
+    setPendingReviewDate(snapshot.pendingReviewDate ?? null);
     setInvitation((prev) => ({
       ...prev,
       dismissedForSession: snapshot.invitationDismissed,
@@ -264,6 +307,37 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       }
     });
 
+    const unsubReport = api.onDailyReportUpdated?.((report) => {
+      setCurrentDailyReport(report);
+      setDailyReports((prev) => {
+        const filtered = prev.filter((r) => r.reportDate !== report.reportDate);
+        return [report, ...filtered].sort((a, b) =>
+          b.reportDate.localeCompare(a.reportDate)
+        );
+      });
+    });
+
+    void api.getDailyReports?.(30).then((reports) => {
+      if (!cancelled && Array.isArray(reports)) {
+        setDailyReports(reports);
+        if (reports[0]) {
+          setCurrentDailyReport(reports[0]);
+        }
+      }
+    }).catch(() => {});
+
+    void api.getWeeklyReports?.(12).then((weeks) => {
+      if (!cancelled && Array.isArray(weeks)) {
+        setWeeklyReports(weeks);
+      }
+    }).catch(() => {});
+
+    void api.getAiSettings?.().then((ai) => {
+      if (!cancelled && ai) {
+        setAiSettings(ai);
+      }
+    }).catch(() => {});
+
     const interval = setInterval(() => {
       void refreshActivityData();
     }, 5000);
@@ -275,6 +349,7 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       unsubNav();
       unsubInvite();
       unsubActivity();
+      unsubReport?.();
     };
   }, [activityFilters, applyElectronSnapshot, refreshActivityData]);
 
@@ -400,7 +475,7 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
   }, []);
 
   const acceptInvitation = useCallback(() => {
-    setActiveSectionState('overview');
+    setActiveSectionState('review');
     setPetMoodState('happy');
     setInvitation((prev) => ({
       ...prev,
@@ -611,6 +686,138 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
     return api.registerNativeHost(extensionId);
   }, []);
 
+  const loadDailyReports = useCallback(async (filter?: InsightsTrendFilter) => {
+    const api = window.companionApi;
+    if (!api?.getDailyReports) return;
+    const reports = await api.getDailyReports(60, filter);
+    setDailyReports(reports);
+  }, []);
+
+  const loadDailyReport = useCallback(async (reportDate: string) => {
+    const api = window.companionApi;
+    if (!api?.getDailyReport) return;
+    const found = await api.getDailyReport(reportDate);
+    setCurrentDailyReport(found);
+  }, []);
+
+  const generateDailyReport = useCallback(
+    async (reportDate?: string, options?: { forceRegenerate?: boolean }) => {
+      const api = window.companionApi;
+      if (!api?.generateDailyReport) return null;
+      setIsGeneratingReport(true);
+      setReportError(null);
+      try {
+        const rep = await api.generateDailyReport(reportDate, options);
+        setCurrentDailyReport(rep);
+        setDailyReports((prev) => {
+          const filtered = prev.filter((r) => r.reportDate !== rep.reportDate);
+          return [rep, ...filtered].sort((a, b) =>
+            b.reportDate.localeCompare(a.reportDate)
+          );
+        });
+        return rep;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to generate daily report';
+        setReportError(msg);
+        return null;
+      } finally {
+        setIsGeneratingReport(false);
+      }
+    },
+    []
+  );
+
+  const generateWeeklyReport = useCallback(async (weekStartDate?: string) => {
+    const api = window.companionApi;
+    if (!api?.generateWeeklyReport) return null;
+    setIsGeneratingReport(true);
+    setReportError(null);
+    try {
+      const week = await api.generateWeeklyReport(weekStartDate);
+      setWeeklyReports((prev) => {
+        const filtered = prev.filter((w) => w.weekStartDate !== week.weekStartDate);
+        return [week, ...filtered].sort((a, b) =>
+          b.weekStartDate.localeCompare(a.weekStartDate)
+        );
+      });
+      return week;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to generate weekly report';
+      setReportError(msg);
+      return null;
+    } finally {
+      setIsGeneratingReport(false);
+    }
+  }, []);
+
+  const updateRecommendationStatus = useCallback(
+    async (recommendationId: string, status: RecommendationStatus) => {
+      const api = window.companionApi;
+      if (!api?.updateRecommendationStatus) return;
+      const updated = await api.updateRecommendationStatus(recommendationId, status);
+      const patchList = (list: DailyReport['recommendations']) =>
+        list.map((r) => (r.id === updated.id ? updated : r));
+      setCurrentDailyReport((prev) =>
+        prev ? { ...prev, recommendations: patchList(prev.recommendations) } : prev
+      );
+      setDailyReports((prev) =>
+        prev.map((rep) => ({
+          ...rep,
+          recommendations: patchList(rep.recommendations),
+        }))
+      );
+    },
+    []
+  );
+
+  const updateAiSettings = useCallback(async (input: AiSettingsUpdateInput) => {
+    const api = window.companionApi;
+    if (!api?.updateAiSettings) return;
+    const next = await api.updateAiSettings(input);
+    setAiSettings(next);
+  }, []);
+
+  const setAiApiKey = useCallback(async (apiKey: string) => {
+    const api = window.companionApi;
+    if (!api?.setAiApiKey) return;
+    const next = await api.setAiApiKey(apiKey);
+    setAiSettings(next);
+  }, []);
+
+  const clearAiApiKey = useCallback(async () => {
+    const api = window.companionApi;
+    if (!api?.clearAiApiKey) return;
+    const next = await api.clearAiApiKey();
+    setAiSettings(next);
+  }, []);
+
+  const deleteAiReports = useCallback(async () => {
+    const api = window.companionApi;
+    if (!api?.deleteAiReports) return 0;
+    const res = await api.deleteAiReports();
+    const fresh = await api.getDailyReports?.(60);
+    if (fresh) {
+      setDailyReports(fresh);
+      if (currentDailyReport) {
+        setCurrentDailyReport(
+          fresh.find((r) => r.reportDate === currentDailyReport.reportDate) ?? fresh[0] ?? null
+        );
+      }
+    }
+    const freshWeeks = await api.getWeeklyReports?.(12);
+    if (freshWeeks) {
+      setWeeklyReports(freshWeeks);
+    }
+    return res.clearedCount;
+  }, [currentDailyReport]);
+
+  const updateReviewTime = useCallback(async (reviewTimeLocal: string) => {
+    const api = window.companionApi;
+    if (!api?.updateReviewTime) return;
+    const next = await api.updateReviewTime(reviewTimeLocal);
+    setActivityData(next);
+  }, []);
+
   const value = useMemo<CompanionContextValue>(
     () => ({
       activeSection,
@@ -646,6 +853,24 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       upsertDomainRule,
       deleteDomainRule,
       registerNativeHost,
+      petMessage,
+      pendingReviewDate,
+      dailyReports,
+      currentDailyReport,
+      weeklyReports,
+      aiSettings,
+      isGeneratingReport,
+      reportError,
+      generateDailyReport,
+      loadDailyReports,
+      loadDailyReport,
+      generateWeeklyReport,
+      updateRecommendationStatus,
+      updateAiSettings,
+      setAiApiKey,
+      clearAiApiKey,
+      deleteAiReports,
+      updateReviewTime,
     }),
     [
       activeSection,
@@ -680,6 +905,24 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       upsertDomainRule,
       deleteDomainRule,
       registerNativeHost,
+      petMessage,
+      pendingReviewDate,
+      dailyReports,
+      currentDailyReport,
+      weeklyReports,
+      aiSettings,
+      isGeneratingReport,
+      reportError,
+      generateDailyReport,
+      loadDailyReports,
+      loadDailyReport,
+      generateWeeklyReport,
+      updateRecommendationStatus,
+      updateAiSettings,
+      setAiApiKey,
+      clearAiApiKey,
+      deleteAiReports,
+      updateReviewTime,
     ]
   );
 

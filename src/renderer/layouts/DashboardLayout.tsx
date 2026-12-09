@@ -2,6 +2,7 @@ import React from 'react';
 import {
   Activity,
   AppWindow,
+  CalendarCheck,
   Eye,
   EyeOff,
   Globe,
@@ -60,9 +61,15 @@ const NAV_ITEMS: readonly NavItemConfig[] = [
     icon: AppWindow,
   },
   {
+    id: 'review',
+    label: 'Daily Review',
+    description: 'Evidence-based daily activity, goals, highlights & tomorrow actions',
+    icon: CalendarCheck,
+  },
+  {
     id: 'insights',
     label: 'Insights',
-    description: 'Factual local usage highlights',
+    description: 'Daily and weekly intelligence trends & recommendation history',
     icon: Sparkles,
   },
   {
@@ -76,6 +83,7 @@ const NAV_ITEMS: readonly NavItemConfig[] = [
 const MOOD_OPTIONS: readonly PetMood[] = [
   'happy',
   'curious',
+  'celebrating',
   'sleeping',
   'concerned',
   'resting',

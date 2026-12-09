@@ -151,6 +151,8 @@ function createMockActivityData(
       petVisible: true,
       petX: null,
       petY: null,
+      reviewTimeLocal: '22:00',
+      lastDismissedReviewDate: null,
       createdAt: '2026-12-09T08:00:00.000Z',
       updatedAt: nowIso,
     },
@@ -220,12 +222,279 @@ function createMockCompanionApi(
       manifestPath: 'C:\\mock\\com.companion.native_host.json',
       message: 'Registered mock host',
     }),
+    generateDailyReport: vi.fn().mockResolvedValue({
+      id: 'drep-1',
+      reportDate: '2026-12-09',
+      timezone: 'Asia/Kolkata',
+      generationStatus: 'ai_enriched' as const,
+      generatedAt: '2026-12-09T16:30:00.000Z',
+      activeMinutes: 45,
+      idleMinutes: 3,
+      lockedMinutes: 1,
+      productiveMinutes: 30,
+      learningMinutes: 15,
+      entertainmentMinutes: 0,
+      communicationMinutes: 0,
+      neutralMinutes: 0,
+      unknownMinutes: 0,
+      goalCompletionSummary: [],
+      metrics: {
+        reportDate: '2026-12-09',
+        timezone: 'Asia/Kolkata',
+        trackingCompleteness: 'complete' as const,
+        totalTrackedMinutes: 49,
+        activeMinutes: 45,
+        idleMinutes: 3,
+        lockedMinutes: 1,
+        browserActiveMinutes: 15,
+        categoriesMinutes: {
+          productive: 30,
+          learning: 15,
+          communication: 0,
+          entertainment: 0,
+          neutral: 0,
+          unknown: 0,
+        },
+        goals: [],
+        topApplications: [],
+        topBrowsers: [],
+        topDomains: [],
+        habits: {
+          applicationSwitches: 1,
+          longestActiveSessionMinutes: 30,
+          idlePeriodsCount: 1,
+          browserActiveMinutes: 15,
+          learningDistributionByBlock: { morning: 15, afternoon: 0, evening: 0, night: 0 },
+          entertainmentDistributionByBlock: { morning: 0, afternoon: 0, evening: 0, night: 0 },
+        },
+        comparisonWithPreviousDay: {
+          previousReportDate: null,
+          activeMinutesDelta: null,
+          learningMinutesDelta: null,
+          productiveMinutesDelta: null,
+          entertainmentMinutesDelta: null,
+          idleMinutesDelta: null,
+        },
+      },
+      aiSummary: 'You spent 30 minutes in VS Code and 15 minutes reading on github.com.',
+      aiInsights: {
+        summary: 'You spent 30 minutes in VS Code and 15 minutes reading on github.com.',
+        highlights: [
+          {
+            title: 'Focused Coding & Docs',
+            description: 'Combined 45 minutes across VS Code and github.com.',
+            evidenceMetric: 'active_minutes: 45',
+          },
+        ],
+        improvements: [],
+        tomorrowSuggestions: [],
+      },
+      aiProvider: 'openai',
+      aiModel: 'gpt-4o-mini',
+      aiError: null,
+      isMissedRecovery: false,
+      recommendations: [
+        {
+          id: 'rec-1',
+          reportId: 'drep-1',
+          title: 'Finish System Design session',
+          description: '45 minutes remain toward daily target.',
+          action: 'Plan one focused 15-minute session tomorrow morning.',
+          status: 'pending' as const,
+          createdAt: '2026-12-09T16:30:00.000Z',
+          updatedAt: '2026-12-09T16:30:00.000Z',
+        },
+      ],
+      createdAt: '2026-12-09T16:30:00.000Z',
+      updatedAt: '2026-12-09T16:30:00.000Z',
+    }),
+    getDailyReports: vi.fn().mockResolvedValue([
+      {
+        id: 'drep-1',
+        reportDate: '2026-12-09',
+        timezone: 'Asia/Kolkata',
+        generationStatus: 'ai_enriched' as const,
+        generatedAt: '2026-12-09T16:30:00.000Z',
+        activeMinutes: 45,
+        idleMinutes: 3,
+        lockedMinutes: 1,
+        productiveMinutes: 30,
+        learningMinutes: 15,
+        entertainmentMinutes: 0,
+        communicationMinutes: 0,
+        neutralMinutes: 0,
+        unknownMinutes: 0,
+        goalCompletionSummary: [],
+        metrics: {
+          reportDate: '2026-12-09',
+          timezone: 'Asia/Kolkata',
+          trackingCompleteness: 'complete' as const,
+          totalTrackedMinutes: 49,
+          activeMinutes: 45,
+          idleMinutes: 3,
+          lockedMinutes: 1,
+          browserActiveMinutes: 15,
+          categoriesMinutes: {
+            productive: 30,
+            learning: 15,
+            communication: 0,
+            entertainment: 0,
+            neutral: 0,
+            unknown: 0,
+          },
+          goals: [],
+          topApplications: [],
+          topBrowsers: [],
+          topDomains: [],
+          habits: {
+            applicationSwitches: 1,
+            longestActiveSessionMinutes: 30,
+            idlePeriodsCount: 1,
+            browserActiveMinutes: 15,
+            learningDistributionByBlock: { morning: 15, afternoon: 0, evening: 0, night: 0 },
+            entertainmentDistributionByBlock: { morning: 0, afternoon: 0, evening: 0, night: 0 },
+          },
+          comparisonWithPreviousDay: {
+            previousReportDate: null,
+            activeMinutesDelta: null,
+            learningMinutesDelta: null,
+            productiveMinutesDelta: null,
+            entertainmentMinutesDelta: null,
+            idleMinutesDelta: null,
+          },
+        },
+        aiSummary: 'You spent 30 minutes in VS Code and 15 minutes reading on github.com.',
+        aiInsights: {
+          summary: 'You spent 30 minutes in VS Code and 15 minutes reading on github.com.',
+          highlights: [
+            {
+              title: 'Focused Coding & Docs',
+              description: 'Combined 45 minutes across VS Code and github.com.',
+              evidenceMetric: 'active_minutes: 45',
+            },
+          ],
+          improvements: [],
+          tomorrowSuggestions: [],
+        },
+        aiProvider: 'openai',
+        aiModel: 'gpt-4o-mini',
+        aiError: null,
+        isMissedRecovery: false,
+        recommendations: [
+          {
+            id: 'rec-1',
+            reportId: 'drep-1',
+            title: 'Finish System Design session',
+            description: '45 minutes remain toward daily target.',
+            action: 'Plan one focused 15-minute session tomorrow morning.',
+            status: 'pending' as const,
+            createdAt: '2026-12-09T16:30:00.000Z',
+            updatedAt: '2026-12-09T16:30:00.000Z',
+          },
+        ],
+        createdAt: '2026-12-09T16:30:00.000Z',
+        updatedAt: '2026-12-09T16:30:00.000Z',
+      },
+    ]),
+    getDailyReport: vi.fn().mockResolvedValue(null),
+    generateWeeklyReport: vi.fn().mockResolvedValue({
+      id: 'wrep-1',
+      weekStartDate: '2026-12-07',
+      weekEndDate: '2026-12-13',
+      timezone: 'Asia/Kolkata',
+      metrics: {
+        weekStartDate: '2026-12-07',
+        weekEndDate: '2026-12-13',
+        timezone: 'Asia/Kolkata',
+        daysWithData: 1,
+        completeDays: 1,
+        partialDays: 0,
+        disabledDays: 0,
+        missingDays: 6,
+        hasSufficientTrendData: false,
+        totalActiveMinutes: 45,
+        averageDailyActiveMinutes: 45,
+        learningMinutes: 15,
+        productiveMinutes: 30,
+        entertainmentMinutes: 0,
+        communicationMinutes: 0,
+        neutralMinutes: 0,
+        unknownMinutes: 0,
+        goalCompletionRatePercent: 25,
+        topApplications: [],
+        topDomains: [],
+        dailyBreakdown: [],
+        previousWeekActiveMinutesDelta: null,
+        previousWeekLearningMinutesDelta: null,
+      },
+      aiSummary: null,
+      aiInsights: null,
+      generatedAt: '2026-12-09T16:30:00.000Z',
+    }),
+    getWeeklyReports: vi.fn().mockResolvedValue([]),
+    updateRecommendationStatus: vi.fn().mockResolvedValue({
+      id: 'rec-1',
+      reportId: 'drep-1',
+      title: 'Finish System Design session',
+      description: '45 minutes remain toward daily target.',
+      action: 'Plan one focused 15-minute session tomorrow morning.',
+      status: 'accepted' as const,
+      createdAt: '2026-12-09T16:30:00.000Z',
+      updatedAt: '2026-12-09T16:30:00.000Z',
+    }),
+    getAiSettings: vi.fn().mockResolvedValue({
+      id: 1,
+      provider: 'none' as const,
+      model: 'gpt-4o-mini',
+      enabled: false,
+      consentGiven: false,
+      consentUpdatedAt: null,
+      hasApiKey: false,
+      createdAt: '2026-12-09T08:00:00.000Z',
+      updatedAt: '2026-12-09T08:00:00.000Z',
+    }),
+    updateAiSettings: vi.fn().mockResolvedValue({
+      id: 1,
+      provider: 'none' as const,
+      model: 'gpt-4o-mini',
+      enabled: false,
+      consentGiven: true,
+      consentUpdatedAt: '2026-12-09T16:30:00.000Z',
+      hasApiKey: false,
+      createdAt: '2026-12-09T08:00:00.000Z',
+      updatedAt: '2026-12-09T16:30:00.000Z',
+    }),
+    setAiApiKey: vi.fn().mockResolvedValue({
+      id: 1,
+      provider: 'openai' as const,
+      model: 'gpt-4o-mini',
+      enabled: true,
+      consentGiven: true,
+      consentUpdatedAt: '2026-12-09T16:30:00.000Z',
+      hasApiKey: true,
+      createdAt: '2026-12-09T08:00:00.000Z',
+      updatedAt: '2026-12-09T16:30:00.000Z',
+    }),
+    clearAiApiKey: vi.fn().mockResolvedValue({
+      id: 1,
+      provider: 'none' as const,
+      model: 'gpt-4o-mini',
+      enabled: false,
+      consentGiven: false,
+      consentUpdatedAt: null,
+      hasApiKey: false,
+      createdAt: '2026-12-09T08:00:00.000Z',
+      updatedAt: '2026-12-09T16:30:00.000Z',
+    }),
+    deleteAiReports: vi.fn().mockResolvedValue({ clearedCount: 1 }),
+    updateReviewTime: vi.fn().mockResolvedValue(activityData),
     updateMonitorSettings: vi.fn().mockResolvedValue(activityData),
     openPetContextMenu: vi.fn().mockResolvedValue(undefined),
     onAppStateChanged: vi.fn(() => () => {}),
     onDashboardNavigate: vi.fn(() => () => {}),
     onInvitationTriggered: vi.fn(() => () => {}),
     onActivityDataUpdated: vi.fn(() => () => {}),
+    onDailyReportUpdated: vi.fn(() => () => {}),
   };
 }
 
@@ -261,10 +530,17 @@ describe('COMPANION Phase 1 Dashboard UI & Real Activity Integration', () => {
     fireEvent.click(screen.getByRole('button', { name: /Domain Breakdown/i }));
     expect(screen.getByText('github.com')).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole('button', { name: 'Daily Review' }));
+    expect(screen.getByRole('heading', { name: 'Daily Review' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText('Focused Coding & Docs')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Accept/i }));
+    expect(mockApi.updateRecommendationStatus).toHaveBeenCalledWith('rec-1', 'accepted');
+
     fireEvent.click(screen.getByRole('button', { name: 'Insights' }));
     expect(screen.getByRole('heading', { name: 'Insights' })).toBeInTheDocument();
-    expect(screen.getByText(/Factual Usage Summary/i)).toBeInTheDocument();
-    expect(screen.getByText(/AI reflections arrive in Phase 3/i)).toBeInTheDocument();
+    expect(screen.getByText(/Personal Intelligence & Trends/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     expect(screen.getByRole('heading', { name: 'Settings' })).toBeInTheDocument();
@@ -274,6 +550,13 @@ describe('COMPANION Phase 1 Dashboard UI & Real Activity Integration', () => {
     expect(
       screen.getByLabelText('Enable Chrome active-tab domain tracking')
     ).toBeChecked();
+    expect(
+      screen.getByLabelText(/I consent to sharing aggregated summaries/i)
+    ).not.toBeChecked();
+    fireEvent.click(
+      screen.getByLabelText(/I consent to sharing aggregated summaries/i)
+    );
+    expect(mockApi.updateAiSettings).toHaveBeenCalledWith({ consentGiven: true });
 
     fireEvent.click(screen.getByLabelText('Enable Chrome active-tab domain tracking'));
     expect(mockApi.setBrowserTrackingEnabled).toHaveBeenCalledWith(false);
@@ -376,8 +659,15 @@ describe('COMPANION Phase 1 Dashboard UI & Real Activity Integration', () => {
     });
   });
 
-  it('renders all 5 pet states and supports click, drag, and context menu on FloatingPetView', async () => {
-    const moods: PetMood[] = ['happy', 'curious', 'sleeping', 'concerned', 'resting'];
+  it('renders all 6 pet states and supports click, drag, and context menu on FloatingPetView', async () => {
+    const moods: PetMood[] = [
+      'happy',
+      'curious',
+      'celebrating',
+      'sleeping',
+      'concerned',
+      'resting',
+    ];
     for (const mood of moods) {
       const { unmount } = render(<OrangeCatSvg mood={mood} />);
       expect(

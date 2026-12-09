@@ -6,6 +6,7 @@ const DRAG_THRESHOLD_PX = 5;
 
 export const FloatingPetView: React.FC = () => {
   const [mood, setMood] = useState<PetMood>('resting');
+  const [petMessage, setPetMessage] = useState<string | null>(null);
   const [monitoringStatus, setMonitoringStatus] =
     useState<MonitoringStatus>('starting');
   const [hovered, setHovered] = useState(false);
@@ -28,12 +29,14 @@ export const FloatingPetView: React.FC = () => {
     void api.getAppState().then((snapshot) => {
       if (!cancelled) {
         setMood(snapshot.petMood);
+        setPetMessage(snapshot.petMessage ?? null);
         setMonitoringStatus(snapshot.monitoringStatus);
       }
     });
 
     const unsub = api.onAppStateChanged((snapshot) => {
       setMood(snapshot.petMood);
+      setPetMessage(snapshot.petMessage ?? null);
       setMonitoringStatus(snapshot.monitoringStatus);
     });
 
@@ -129,15 +132,15 @@ export const FloatingPetView: React.FC = () => {
       onMouseLeave={() => setHovered(false)}
       onContextMenu={handleContextMenu}
     >
-      {/* Subtle unobtrusive hover tooltip */}
+      {/* Subtle unobtrusive hover / context message */}
       <div
-        className={`pointer-events-none mb-1 rounded-full border border-orange-500/35 bg-surface-900/95 px-2.5 py-0.5 text-[10px] font-medium text-orange-200 shadow-lg transition-all duration-200 ${
-          hovered && !isDragging
+        className={`pointer-events-none mb-1 max-w-[190px] truncate rounded-full border border-orange-500/35 bg-surface-900/95 px-2.5 py-0.5 text-[10px] font-medium text-orange-200 shadow-lg transition-all duration-200 ${
+          (hovered || Boolean(petMessage)) && !isDragging
             ? 'translate-y-0 opacity-100'
             : 'translate-y-1 opacity-0'
         }`}
       >
-        {statusText} · Click · Right-click
+        {petMessage ?? `${statusText} · Click · Right-click`}
       </div>
 
       {/* Interactive pet hitbox */}

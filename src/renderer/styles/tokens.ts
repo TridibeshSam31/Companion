@@ -69,6 +69,7 @@ export const PET_MOOD_DESCRIPTIONS: Record<PetMood, string> = {
   happy: 'Milo is upbeat and glad to see you back!',
   curious: 'Milo is quietly keeping watch beside your active workspace.',
   sleeping: 'Milo is taking a peaceful nap while your desk is idle or locked.',
-  concerned: 'Milo noticed monitoring needs attention—check tracking status.',
+  concerned: 'Milo noticed monitoring or reporting needs attention—check Settings.',
+  celebrating: 'Milo is cheering for your milestone progress today!',
   resting: 'Milo is resting calmly while activity tracking is paused.',
 };

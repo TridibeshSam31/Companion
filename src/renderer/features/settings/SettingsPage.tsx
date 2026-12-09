@@ -4,13 +4,16 @@ import {
   Chrome,
   Database,
   Info,
+  KeyRound,
   Palette,
   PauseCircle,
   PlayCircle,
   ShieldCheck,
   Sliders,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
+import type { AiProviderKind } from '@shared/types';
 import { useCompanionState } from '@renderer/app/CompanionStateContext';
 import { Card, CardHeader } from '@renderer/components/Card';
 import { MonitoringStatusPill } from '@renderer/components/StatusViews';
@@ -77,6 +80,12 @@ export const SettingsPage: React.FC = () => {
     deleteDomainRule,
     registerNativeHost,
     updateMonitorSettings,
+    aiSettings,
+    updateAiSettings,
+    setAiApiKey,
+    clearAiApiKey,
+    deleteAiReports,
+    updateReviewTime,
   } = useCompanionState();
 
   const [extensionIdInput, setExtensionIdInput] = useState('');
@@ -85,6 +94,8 @@ export const SettingsPage: React.FC = () => {
   );
   const [excludeDomainInput, setExcludeDomainInput] = useState('');
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
+  const [apiKeyInput, setApiKeyInput] = useState('');
+  const [aiStatusMsg, setAiStatusMsg] = useState<string | null>(null);
 
   const persisted = activityData.settings;
   const isTrackingActive = activityData.monitoringStatus === 'active';
@@ -213,16 +224,31 @@ export const SettingsPage: React.FC = () => {
               onChange={(checked) => setPetVisible(checked)}
               badgeText="PERSISTED"
             />
-            <ToggleRow
-              id="setting-evening-reminder"
-              label={`Evening check-in invitation (${settings.reminderTimeLabel})`}
-              description="UI preference preview — automated 10 PM scheduling arrives in Phase 3."
-              checked={settings.eveningReminderDemo}
-              onChange={(checked) =>
-                updateSettings({ eveningReminderDemo: checked })
-              }
-              badgeText="PHASE 3 PREVIEW"
-            />
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-white/5 bg-surface-950/60 p-3.5">
+              <div>
+                <label
+                  htmlFor="setting-review-time"
+                  className="text-sm font-medium text-slate-100"
+                >
+                  Daily review invitation time (local)
+                </label>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Timezone-aware schedule for automatic daily aggregation and review
+                  notification (default 22:00 / 10:00 PM).
+                </p>
+              </div>
+              <input
+                id="setting-review-time"
+                type="time"
+                value={persisted.reviewTimeLocal ?? '22:00'}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    void updateReviewTime(e.target.value);
+                  }
+                }}
+                className="rounded-xl border border-white/10 bg-surface-900 px-3 py-1.5 font-mono text-xs text-slate-100 focus:border-orange-400 focus:outline-none"
+              />
+            </div>
             <div className="flex items-center justify-between gap-3 rounded-xl border border-white/5 bg-surface-950/60 p-3.5">
               <div className="flex items-start gap-2.5">
                 <Bell className="mt-0.5 h-4 w-4 shrink-0 text-orange-400" aria-hidden="true" />
@@ -403,6 +429,162 @@ export const SettingsPage: React.FC = () => {
         </div>
       </Card>
 
+      {/* Phase 3 AI Insights, Consent & Credential Controls */}
+      <Card className="border-orange-500/20">
+        <CardHeader
+          title="AI Insight Provider & Opt-In Privacy Consent"
+          subtitle="Optional narrative summaries built strictly from daily/weekly aggregated totals"
+          rightSlot={<Sparkles className="h-4 w-4 text-orange-400" />}
+        />
+
+        <div className="space-y-3.5">
+          <div className="rounded-xl border border-white/10 bg-surface-950/70 p-3.5 text-xs leading-relaxed text-slate-300">
+            <strong className="text-white">What leaves this device when consented:</strong>{' '}
+            Only aggregated daily/weekly durations (minutes per category, goal targets vs.
+            actuals, top app names, and normalized domain totals). Raw session streams,
+            full URLs, search queries, page contents, keystrokes, screenshots, and clipboard
+            data are <strong>never</strong> transmitted.
+          </div>
+
+          <ToggleRow
+            id="setting-ai-consent"
+            label="I consent to sharing aggregated summaries with my configured AI provider"
+            description={
+              aiSettings?.consentUpdatedAt
+                ? `Consent recorded: ${new Date(aiSettings.consentUpdatedAt).toLocaleString()}`
+                : 'Opt-in consent is required before any external AI request is made.'
+            }
+            checked={aiSettings?.consentGiven ?? false}
+            onChange={(checked) => {
+              void updateAiSettings({ consentGiven: checked });
+            }}
+            badgeText="OPT-IN CONSENT"
+          />
+
+          <ToggleRow
+            id="setting-ai-enabled"
+            label="Enable AI-enriched daily and weekly reflections"
+            description="Deterministic reports remain active even when AI is disabled or unreachable."
+            checked={aiSettings?.enabled ?? false}
+            onChange={(checked) => {
+              void updateAiSettings({ enabled: checked });
+            }}
+          />
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div className="rounded-xl border border-white/5 bg-surface-950/60 p-3.5">
+              <label
+                htmlFor="setting-ai-provider"
+                className="mb-1 block text-xs font-medium text-slate-200"
+              >
+                AI Provider Adapter
+              </label>
+              <select
+                id="setting-ai-provider"
+                value={aiSettings?.provider ?? 'none'}
+                onChange={(e) =>
+                  void updateAiSettings({
+                    provider: e.target.value as AiProviderKind,
+                  })
+                }
+                className="w-full rounded-xl border border-white/10 bg-surface-900 px-3 py-1.5 text-xs text-white focus:border-orange-400 focus:outline-none"
+              >
+                <option value="none">None (Deterministic Analytics Only)</option>
+                <option value="openai">OpenAI (Chat Completions JSON)</option>
+              </select>
+            </div>
+
+            <div className="rounded-xl border border-white/5 bg-surface-950/60 p-3.5">
+              <label
+                htmlFor="setting-ai-model"
+                className="mb-1 block text-xs font-medium text-slate-200"
+              >
+                Model Identifier
+              </label>
+              <input
+                id="setting-ai-model"
+                type="text"
+                value={aiSettings?.model ?? 'gpt-4o-mini'}
+                onChange={(e) =>
+                  void updateAiSettings({ model: e.target.value })
+                }
+                className="w-full rounded-xl border border-white/10 bg-surface-900 px-3 py-1.5 font-mono text-xs text-white focus:border-orange-400 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-white/10 bg-surface-950/65 p-3.5">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white">
+                <KeyRound className="h-3.5 w-3.5 text-orange-400" aria-hidden="true" />
+                Provider API Credential (Encrypted via Windows DPAPI)
+              </span>
+              <span className="font-mono text-[11px] text-slate-400">
+                {aiSettings?.hasApiKey ? 'Key stored securely' : 'No key saved'}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <input
+                aria-label="Provider API Key"
+                type="password"
+                value={apiKeyInput}
+                onChange={(e) => setApiKeyInput(e.target.value)}
+                placeholder="sk-... (never echoed back to renderer)"
+                className="min-w-[220px] flex-1 rounded-xl border border-white/10 bg-surface-900 px-3 py-1.5 font-mono text-xs text-white placeholder-slate-500 focus:border-orange-400 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (!apiKeyInput.trim()) return;
+                  void setAiApiKey(apiKeyInput.trim())
+                    .then(() => {
+                      setApiKeyInput('');
+                      setAiStatusMsg('API key encrypted and stored via Windows DPAPI.');
+                    })
+                    .catch((err) => {
+                      setAiStatusMsg(
+                        err instanceof Error ? err.message : 'Failed to store API key.'
+                      );
+                    });
+                }}
+                className="rounded-xl bg-orange-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-orange-400"
+              >
+                Save Key
+              </button>
+              {aiSettings?.hasApiKey && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void clearAiApiKey().then(() =>
+                      setAiStatusMsg('Stored API key cleared.')
+                    );
+                  }}
+                  className="rounded-xl border border-white/10 bg-surface-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-surface-700"
+                >
+                  Clear Key
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  void deleteAiReports().then((count) =>
+                    setAiStatusMsg(
+                      `Deleted AI narratives from ${count} stored report(s); deterministic metrics preserved.`
+                    )
+                  );
+                }}
+                className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-500/20"
+              >
+                Delete Stored AI Reports
+              </button>
+            </div>
+            {aiStatusMsg && (
+              <p className="mt-2 text-[11px] text-orange-200">{aiStatusMsg}</p>
+            )}
+          </div>
+        </div>
+      </Card>
+
       {/* Privacy & Local Data Explanation */}
       <Card className="border-emerald-500/20">
         <CardHeader
@@ -485,21 +667,23 @@ export const SettingsPage: React.FC = () => {
         <Card>
           <CardHeader
             title="About COMPANION"
-            subtitle="Phase 2 Browser Intelligence, Classification & Local SQLite Persistence"
+            subtitle="Phase 3 Personal Intelligence, Daily Review & Local SQLite Analytics"
             rightSlot={<Info className="h-4 w-4 text-orange-400" />}
           />
           <dl className="space-y-2 text-xs text-slate-300">
             <div className="flex justify-between border-b border-white/5 pb-1.5">
               <dt className="text-slate-400">Version</dt>
-              <dd className="font-mono text-white">0.3.0 (Phase 2)</dd>
+              <dd className="font-mono text-white">0.4.0 (Phase 3)</dd>
             </div>
             <div className="flex justify-between border-b border-white/5 pb-1.5">
               <dt className="text-slate-400">Architecture</dt>
-              <dd>Rust Sidecars + Chrome MV3 + Electron + SQLite + React</dd>
+              <dd>Rust Sidecars + Chrome MV3 + Electron + SQLite + Opt-In AI</dd>
             </div>
             <div className="flex justify-between border-b border-white/5 pb-1.5">
-              <dt className="text-slate-400">Cloud / External Uploads</dt>
-              <dd className="text-emerald-300">None (100% Local-First)</dd>
+              <dt className="text-slate-400">External AI Sharing</dt>
+              <dd className="text-emerald-300">
+                Opt-In Consent Only (Aggregated Metrics, Never Raw URLs/Logs)
+              </dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-slate-400">Security Profile</dt>

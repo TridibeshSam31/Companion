@@ -3,16 +3,20 @@ import {
   IPC_CHANNELS,
   isValidActivityCategory,
   isValidActivityFilters,
+  isValidAiSettingsUpdate,
   isValidBoolean,
   isValidClassificationUpdate,
   isValidDomainRuleInput,
   isValidGoalCreateInput,
   isValidGoalMappingsUpdate,
   isValidGoalUpdateInput,
+  isValidLocalDateString,
   isValidMonitorSettingsUpdate,
   isValidNavSection,
   isValidPetMood,
   isValidPetMoveDelta,
+  isValidRecommendationStatus,
+  isValidReviewTimeLocal,
   type ClassificationUpdateInput,
   type CompanionBridgeApi,
   type DomainRuleInput,
@@ -25,9 +29,13 @@ import {
 import type {
   ActivityDashboardData,
   ActivityFilterOptions,
+  AiSettingsUpdateInput,
   CompanionAppStateSnapshot,
+  DailyReport,
+  InsightsTrendFilter,
   NavSection,
   PetMood,
+  RecommendationStatus,
 } from '@shared/types';
 
 export function createCompanionBridgeApi(
@@ -183,6 +191,82 @@ export function createCompanionBridgeApi(
       return ipc.invoke(IPC_CHANNELS.REGISTER_NATIVE_HOST, extensionId.trim());
     },
 
+    generateDailyReport: (
+      reportDate?: string,
+      options?: { forceRegenerate?: boolean }
+    ) => {
+      if (reportDate !== undefined && !isValidLocalDateString(reportDate)) {
+        return Promise.reject(new TypeError('Invalid reportDate'));
+      }
+      return ipc.invoke(IPC_CHANNELS.GENERATE_DAILY_REPORT, reportDate, options);
+    },
+
+    getDailyReports: (limit?: number, filter?: InsightsTrendFilter) => {
+      return ipc.invoke(IPC_CHANNELS.GET_DAILY_REPORTS, limit, filter);
+    },
+
+    getDailyReport: (reportDate: string) => {
+      if (!isValidLocalDateString(reportDate)) {
+        return Promise.reject(new TypeError('Invalid reportDate'));
+      }
+      return ipc.invoke(IPC_CHANNELS.GET_DAILY_REPORT, reportDate);
+    },
+
+    generateWeeklyReport: (weekStartDate?: string) => {
+      if (weekStartDate !== undefined && !isValidLocalDateString(weekStartDate)) {
+        return Promise.reject(new TypeError('Invalid weekStartDate'));
+      }
+      return ipc.invoke(IPC_CHANNELS.GENERATE_WEEKLY_REPORT, weekStartDate);
+    },
+
+    getWeeklyReports: (limit?: number) => {
+      return ipc.invoke(IPC_CHANNELS.GET_WEEKLY_REPORTS, limit);
+    },
+
+    updateRecommendationStatus: (
+      recommendationId: string,
+      status: RecommendationStatus
+    ) => {
+      if (typeof recommendationId !== 'string' || !recommendationId.trim()) {
+        return Promise.reject(new TypeError('Invalid recommendationId'));
+      }
+      if (!isValidRecommendationStatus(status)) {
+        return Promise.reject(new TypeError('Invalid recommendation status'));
+      }
+      return ipc.invoke(
+        IPC_CHANNELS.UPDATE_RECOMMENDATION_STATUS,
+        recommendationId,
+        status
+      );
+    },
+
+    getAiSettings: () => ipc.invoke(IPC_CHANNELS.GET_AI_SETTINGS),
+
+    updateAiSettings: (input: AiSettingsUpdateInput) => {
+      if (!isValidAiSettingsUpdate(input)) {
+        return Promise.reject(new TypeError('Invalid AI settings payload'));
+      }
+      return ipc.invoke(IPC_CHANNELS.UPDATE_AI_SETTINGS, input);
+    },
+
+    setAiApiKey: (apiKey: string) => {
+      if (typeof apiKey !== 'string' || !apiKey.trim()) {
+        return Promise.reject(new TypeError('Invalid API key'));
+      }
+      return ipc.invoke(IPC_CHANNELS.SET_AI_API_KEY, apiKey);
+    },
+
+    clearAiApiKey: () => ipc.invoke(IPC_CHANNELS.CLEAR_AI_API_KEY),
+
+    deleteAiReports: () => ipc.invoke(IPC_CHANNELS.DELETE_AI_REPORTS),
+
+    updateReviewTime: (reviewTimeLocal: string) => {
+      if (!isValidReviewTimeLocal(reviewTimeLocal)) {
+        return Promise.reject(new TypeError('Invalid review time (HH:MM)'));
+      }
+      return ipc.invoke(IPC_CHANNELS.UPDATE_REVIEW_TIME, reviewTimeLocal);
+    },
+
     onAppStateChanged: (listener: (snapshot: CompanionAppStateSnapshot) => void) => {
       const wrapped = (
         _event: IpcRendererEvent,
@@ -225,6 +309,16 @@ export function createCompanionBridgeApi(
       ipc.on(IPC_CHANNELS.ACTIVITY_DATA_UPDATED, wrapped);
       return () => {
         ipc.removeListener(IPC_CHANNELS.ACTIVITY_DATA_UPDATED, wrapped);
+      };
+    },
+
+    onDailyReportUpdated: (listener: (report: DailyReport) => void) => {
+      const wrapped = (_event: IpcRendererEvent, report: DailyReport) => {
+        listener(report);
+      };
+      ipc.on(IPC_CHANNELS.DAILY_REPORT_UPDATED, wrapped);
+      return () => {
+        ipc.removeListener(IPC_CHANNELS.DAILY_REPORT_UPDATED, wrapped);
       };
     },
   };

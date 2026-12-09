@@ -21,7 +21,9 @@ export const OrangeCatSvg: React.FC<OrangeCatSvgProps> = ({
   const bellyId = `catBelly-${uid}`;
 
   const bodyAnimClass =
-    mood === 'happy' ? 'animate-cat-happy' : 'animate-cat-breathe';
+    mood === 'happy' || mood === 'celebrating'
+      ? 'animate-cat-happy'
+      : 'animate-cat-breathe';
 
   const headAnimClass =
     mood === 'curious'
@@ -31,7 +33,7 @@ export const OrangeCatSvg: React.FC<OrangeCatSvgProps> = ({
         : 'transition-transform duration-200';
 
   const tailAnimClass =
-    mood === 'happy'
+    mood === 'happy' || mood === 'celebrating'
       ? 'animate-cat-tail-happy'
       : mood === 'sleeping'
         ? ''
@@ -197,7 +199,7 @@ export const OrangeCatSvg: React.FC<OrangeCatSvgProps> = ({
             rx="4.6"
             ry="2.6"
             fill="#fb7185"
-            fillOpacity={mood === 'happy' ? 0.65 : 0.35}
+            fillOpacity={mood === 'happy' || mood === 'celebrating' ? 0.65 : 0.35}
           />
           <ellipse
             cx="83.5"
@@ -205,11 +207,11 @@ export const OrangeCatSvg: React.FC<OrangeCatSvgProps> = ({
             rx="4.6"
             ry="2.6"
             fill="#fb7185"
-            fillOpacity={mood === 'happy' ? 0.65 : 0.35}
+            fillOpacity={mood === 'happy' || mood === 'celebrating' ? 0.65 : 0.35}
           />
 
           {/* Eyes per PetMood */}
-          {mood === 'happy' && (
+          {(mood === 'happy' || mood === 'celebrating') && (
             <g>
               <path
                 d="M45.5 47.5C47.8 42.5 53.2 42.5 55.5 47.5"
@@ -357,9 +359,16 @@ export const OrangeCatSvg: React.FC<OrangeCatSvgProps> = ({
         </g>
       )}
 
-      {mood === 'happy' && (
+      {(mood === 'happy' || mood === 'celebrating') && (
         <g fill="#fbbf24">
           <path d="M104 17L105.8 21.2L110 23L105.8 24.8L104 29L102.2 24.8L98 23L102.2 21.2Z" />
+          {mood === 'celebrating' && (
+            <>
+              <circle cx="24" cy="24" r="3" fill="#fb923c" />
+              <circle cx="109" cy="36" r="2.5" fill="#34d399" />
+              <path d="M26 14L27.2 17L30 18.2L27.2 19.4L26 22.4L24.8 19.4L22 18.2L24.8 17Z" fill="#fde047" />
+            </>
+          )}
         </g>
       )}
     </svg>

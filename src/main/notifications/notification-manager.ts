@@ -9,7 +9,10 @@ import type {
 export class NotificationCoordinator {
   private invitationDismissed = false;
   private petMood: PetMood = 'resting';
+  private petMessage: string | null = null;
   private activeSection: NavSection = 'overview';
+  private pendingReviewDate: string | null = null;
+  private dailyReviewAvailable = false;
 
   public isInvitationDismissed(): boolean {
     return this.invitationDismissed;
@@ -19,15 +22,28 @@ export class NotificationCoordinator {
     this.invitationDismissed = true;
   }
 
-  public triggerDemoInvitation(): void {
+  public triggerDemoInvitation(reportDate?: string): void {
     this.invitationDismissed = false;
     this.petMood = 'curious';
+    if (reportDate) {
+      this.pendingReviewDate = reportDate;
+      this.dailyReviewAvailable = true;
+    }
+  }
+
+  public markDailyReviewAvailable(reportDate: string, showInvitation = true): void {
+    this.pendingReviewDate = reportDate;
+    this.dailyReviewAvailable = true;
+    if (showInvitation) {
+      this.invitationDismissed = false;
+      this.petMood = 'curious';
+    }
   }
 
   public acceptInvitation(): void {
     this.invitationDismissed = true;
     this.petMood = 'happy';
-    this.activeSection = 'overview';
+    this.activeSection = 'review';
   }
 
   public getPetMood(): PetMood {
@@ -36,6 +52,14 @@ export class NotificationCoordinator {
 
   public setPetMood(mood: PetMood): void {
     this.petMood = mood;
+  }
+
+  public setPetMessage(message: string | null): void {
+    this.petMessage = message;
+  }
+
+  public getPendingReviewDate(): string | null {
+    return this.pendingReviewDate;
   }
 
   public getActiveSection(): NavSection {
@@ -57,7 +81,10 @@ export class NotificationCoordinator {
     return {
       petVisible,
       petMood: this.petMood,
+      petMessage: this.petMessage,
       invitationDismissed: this.invitationDismissed,
+      pendingReviewDate: this.pendingReviewDate,
+      dailyReviewAvailable: this.dailyReviewAvailable,
       activeSection: this.activeSection,
       monitoringStatus,
       trackingEnabled,

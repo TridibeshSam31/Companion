@@ -6,16 +6,20 @@ import {
 import {
   IPC_CHANNELS,
   isValidActivityFilters,
+  isValidAiSettingsUpdate,
   isValidBoolean,
   isValidClassificationUpdate,
   isValidDomainRuleInput,
   isValidGoalCreateInput,
   isValidGoalMappingsUpdate,
   isValidGoalUpdateInput,
+  isValidLocalDateString,
   isValidMonitorSettingsUpdate,
   isValidNavSection,
   isValidPetMood,
   isValidPetMoveDelta,
+  isValidRecommendationStatus,
+  isValidReviewTimeLocal,
   type ClassificationUpdateInput,
   type DomainRuleInput,
   type GoalCreateInput,
@@ -26,9 +30,16 @@ import {
 import type {
   ActivityDashboardData,
   ActivityFilterOptions,
+  AiSettings,
+  AiSettingsUpdateInput,
   CompanionAppStateSnapshot,
+  DailyReport,
+  InsightsTrendFilter,
   NavSection,
   PetMood,
+  RecommendationStatus,
+  ReportRecommendation,
+  WeeklyReport,
 } from '@shared/types';
 import { isValidChromeExtensionId } from '../browser/native-host-registration';
 import type { PetPosition } from '../windows/pet-window';
@@ -70,6 +81,25 @@ export interface CompanionIpcController {
     manifestPath: string;
     message: string;
   };
+  // Phase 3
+  generateDailyReport?: (
+    reportDate?: string,
+    options?: { forceRegenerate?: boolean }
+  ) => Promise<DailyReport>;
+  getDailyReports?: (limit?: number, filter?: InsightsTrendFilter) => DailyReport[];
+  getDailyReport?: (reportDate: string) => DailyReport | null;
+  generateWeeklyReport?: (weekStartDate?: string) => Promise<WeeklyReport>;
+  getWeeklyReports?: (limit?: number) => WeeklyReport[];
+  updateRecommendationStatus?: (
+    recommendationId: string,
+    status: RecommendationStatus
+  ) => ReportRecommendation;
+  getAiSettings?: () => AiSettings;
+  updateAiSettings?: (input: AiSettingsUpdateInput) => AiSettings;
+  setAiApiKey?: (apiKey: string) => AiSettings;
+  clearAiApiKey?: () => AiSettings;
+  deleteAiReports?: () => { clearedCount: number };
+  updateReviewTime?: (reviewTimeLocal: string) => ActivityDashboardData;
 }
 
 export interface RegisterIpcOptions {
@@ -384,5 +414,166 @@ export function registerIpcHandlers(
       throw new Error('Native host registration unavailable');
     }
     return controller.registerNativeHost(extensionId);
+  });
+
+  // Phase 3 handlers
+  ipcMainApi.handle(
+    IPC_CHANNELS.GENERATE_DAILY_REPORT,
+    (event, reportDate?: unknown, options?: unknown) => {
+      assertAuthorizedSender(event, isAllowedSender);
+      if (reportDate !== undefined && !isValidLocalDateString(reportDate)) {
+        throw new TypeError('Invalid reportDate (expected YYYY-MM-DD)');
+      }
+      if (
+        options !== undefined &&
+        (typeof options !== 'object' ||
+          options === null ||
+          Array.isArray(options) ||
+          ((options as Record<string, unknown>).forceRegenerate !== undefined &&
+            typeof (options as Record<string, unknown>).forceRegenerate !== 'boolean'))
+      ) {
+        throw new TypeError('Invalid generateDailyReport options');
+      }
+      if (!controller.generateDailyReport) {
+        throw new Error('Daily report service unavailable');
+      }
+      return controller.generateDailyReport(
+        reportDate,
+        options as { forceRegenerate?: boolean } | undefined
+      );
+    }
+  );
+
+  ipcMainApi.handle(
+    IPC_CHANNELS.GET_DAILY_REPORTS,
+    (event, limit?: unknown, filter?: unknown) => {
+      assertAuthorizedSender(event, isAllowedSender);
+      if (
+        limit !== undefined &&
+        (typeof limit !== 'number' || !Number.isFinite(limit) || limit < 1 || limit > 365)
+      ) {
+        throw new TypeError('Invalid limit');
+      }
+      if (filter !== undefined && (typeof filter !== 'object' || filter === null)) {
+        throw new TypeError('Invalid insights filter');
+      }
+      if (!controller.getDailyReports) {
+        throw new Error('Reports repository unavailable');
+      }
+      return controller.getDailyReports(limit, filter as InsightsTrendFilter | undefined);
+    }
+  );
+
+  ipcMainApi.handle(IPC_CHANNELS.GET_DAILY_REPORT, (event, reportDate: unknown) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (!isValidLocalDateString(reportDate)) {
+      throw new TypeError('Invalid reportDate');
+    }
+    if (!controller.getDailyReport) {
+      throw new Error('Reports repository unavailable');
+    }
+    return controller.getDailyReport(reportDate);
+  });
+
+  ipcMainApi.handle(
+    IPC_CHANNELS.GENERATE_WEEKLY_REPORT,
+    (event, weekStartDate?: unknown) => {
+      assertAuthorizedSender(event, isAllowedSender);
+      if (weekStartDate !== undefined && !isValidLocalDateString(weekStartDate)) {
+        throw new TypeError('Invalid weekStartDate');
+      }
+      if (!controller.generateWeeklyReport) {
+        throw new Error('Weekly report service unavailable');
+      }
+      return controller.generateWeeklyReport(weekStartDate);
+    }
+  );
+
+  ipcMainApi.handle(IPC_CHANNELS.GET_WEEKLY_REPORTS, (event, limit?: unknown) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (
+      limit !== undefined &&
+      (typeof limit !== 'number' || !Number.isFinite(limit) || limit < 1 || limit > 52)
+    ) {
+      throw new TypeError('Invalid limit');
+    }
+    if (!controller.getWeeklyReports) {
+      throw new Error('Reports repository unavailable');
+    }
+    return controller.getWeeklyReports(limit);
+  });
+
+  ipcMainApi.handle(
+    IPC_CHANNELS.UPDATE_RECOMMENDATION_STATUS,
+    (event, recommendationId: unknown, status: unknown) => {
+      assertAuthorizedSender(event, isAllowedSender);
+      if (typeof recommendationId !== 'string' || !recommendationId.trim()) {
+        throw new TypeError('Invalid recommendationId');
+      }
+      if (!isValidRecommendationStatus(status)) {
+        throw new TypeError('Invalid recommendation status');
+      }
+      if (!controller.updateRecommendationStatus) {
+        throw new Error('Recommendations service unavailable');
+      }
+      return controller.updateRecommendationStatus(recommendationId, status);
+    }
+  );
+
+  ipcMainApi.handle(IPC_CHANNELS.GET_AI_SETTINGS, (event) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (!controller.getAiSettings) {
+      throw new Error('AI settings unavailable');
+    }
+    return controller.getAiSettings();
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.UPDATE_AI_SETTINGS, (event, input: unknown) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (!isValidAiSettingsUpdate(input)) {
+      throw new TypeError('Invalid AI settings payload');
+    }
+    if (!controller.updateAiSettings) {
+      throw new Error('AI settings unavailable');
+    }
+    return controller.updateAiSettings(input);
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.SET_AI_API_KEY, (event, apiKey: unknown) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (typeof apiKey !== 'string' || !apiKey.trim()) {
+      throw new TypeError('Invalid API key');
+    }
+    if (!controller.setAiApiKey) {
+      throw new Error('AI credential storage unavailable');
+    }
+    return controller.setAiApiKey(apiKey);
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.CLEAR_AI_API_KEY, (event) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (!controller.clearAiApiKey) {
+      throw new Error('AI credential storage unavailable');
+    }
+    return controller.clearAiApiKey();
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.DELETE_AI_REPORTS, (event) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (!controller.deleteAiReports) {
+      throw new Error('Reports repository unavailable');
+    }
+    return controller.deleteAiReports();
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.UPDATE_REVIEW_TIME, (event, reviewTimeLocal: unknown) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (!isValidReviewTimeLocal(reviewTimeLocal)) {
+      throw new TypeError('Invalid reviewTimeLocal (expected HH:MM 24h)');
+    }
+    if (!controller.updateReviewTime) {
+      throw new Error('Review time setting unavailable');
+    }
+    return controller.updateReviewTime(reviewTimeLocal);
   });
 }

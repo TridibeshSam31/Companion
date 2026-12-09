@@ -19,23 +19,25 @@ Intended audience: **students and developers** seeking a calm, trustworthy, non-
 - Native system tray integration (`Open Dashboard`, `Show Pet`, `Hide Pet`, `Settings`, `Quit`) so the companion feels native to Windows.
 - Display-boundary aware positioning so the floating pet stays within visible monitor work areas.
 
-### Current Phase Boundaries (Phase 2 Active)
-**Authorized in Phase 2:**
-- Everything in Phase 0 and Phase 1, plus:
-- Chrome Manifest V3 extension (`extension/`) tracking active, focused, non-incognito normalized hostnames only (never full URLs, query strings, titles, or page content).
-- Native Messaging Host (`native/native-host/`), authenticated local Windows Named Pipe (`BrowserPipeServer`), and `HKCU` Windows Native Messaging Host registry registration.
-- SQLite v2 persistence (`browser_sessions`, `domain_rules`, `browser_connections`, `activity_classifications`, `goals`, `goal_mappings`), parent-child attribution (`BrowserSessionEngine` without double counting), user classification rules/overrides, and explicit app/domain goal mappings.
-- Dashboard `Websites` view, unified `Activity` timeline with nested browser domains & filters, `Applications` classification & browser domain breakdown, persisted `Goals` with mappings, and `Settings` browser privacy/exclusion/history-clear controls.
+### Current Phase Boundaries (Phase 3 Active)
+**Authorized in Phase 3:**
+- Everything in Phases 0, 1, and 2, plus:
+- Deterministic daily & weekly analytics engines (`src/main/services/analytics/`), SQLite v3 report & AI settings persistence (`daily_reports`, `weekly_reports`, `report_recommendations`, `ai_settings`), and Windows DPAPI credential storage (`safeStorage`).
+- Configurable local Daily Review scheduler (`22:00` default) with missed-report recovery on startup, duplicate prevention, and Windows desktop notification integration.
+- Provider-independent opt-in AI insight abstraction (`src/main/services/ai/`) requiring explicit user consent, sending only aggregated metrics (never raw URLs or raw events), strict evidence validation, recommendation ranking/feedback tracking, and context-aware pet intelligence (`celebrating`, `curious`, `happy`, `sleeping`, `concerned`, `resting`).
+- Dashboard `Daily Review` page, upgraded `Insights` trends & weekly intelligence page, and `Settings` review-time / AI consent / credential controls.
 
-**Strictly Prohibited in Phase 2 (Future Phases Only):**
-- AI/LLM API integration or automated daily reflection synthesis / 10 PM reports.
-- Cloud backends, authentication, PostgreSQL, Redis, or multi-device sync.
+**Strictly Prohibited in Phase 3 (Out of Scope / Future Phases Only):**
+- General-purpose chat assistant or voice assistant.
+- Cloud backends, user accounts, multi-device sync, PostgreSQL, or Redis.
+- Autonomous modification of user goals/settings or blocking applications.
+- Installer packaging / auto-update / Chrome Web Store publishing automation (Phase 4).
 - Keylogging, window title capture, screenshots, clipboard reading, full URL capture, or private message scraping.
 
 ### Future Roadmap (Summary)
 - **Phase 1 (Completed):** Local SQLite persistence, persisted settings/pet position, and opt-in/pausable local Windows foreground executable/idle/lock/sleep tracking.
-- **Phase 2 (Current):** Opt-in Chrome domain attribution, activity classification, and explicit goal-to-activity mapping.
-- **Phase 3:** Scheduled 10 PM daily review triggers and opt-in AI/LLM reflection synthesis.
+- **Phase 2 (Completed):** Opt-in Chrome domain attribution, 4-tier classification, and explicit goal-to-activity mapping.
+- **Phase 3 (Current):** Deterministic daily/weekly analytics, scheduled Daily Review with missed recovery, opt-in DPAPI-encrypted AI insights & validation, recommendation feedback, and context-aware pet intelligence.
 - **Phase 4:** Installer, auto-update, packaging, and polish for public release.
 
 ### Product Design Principles

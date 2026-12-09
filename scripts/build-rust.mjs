@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -86,8 +86,15 @@ export function buildRustSidecar(mode = 'release') {
       throw new Error(`Expected Rust binary not found at ${builtExe}`);
     }
 
-    copyFileSync(builtExe, resolve(distNativeDir, crate.binaryName));
-    console.log(`[build-rust] Built and staged ${resolve(distNativeDir, crate.binaryName)}`);
+    const destExe = resolve(distNativeDir, crate.binaryName);
+    const alreadyMatches =
+      existsSync(destExe) && readFileSync(builtExe).equals(readFileSync(destExe));
+    if (!alreadyMatches) {
+      copyFileSync(builtExe, destExe);
+      console.log(`[build-rust] Built and staged ${destExe}`);
+    } else {
+      console.log(`[build-rust] Up-to-date ${destExe}`);
+    }
   }
 }
 
