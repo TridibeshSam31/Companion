@@ -156,6 +156,8 @@ export interface CatSoundSettings {
   voiceVolume: number;
   soundEffectsVolume: number;
   muteAll: boolean;
+  startupGreetingEnabled: boolean;
+  greetingCooldownMinutes: number;
   notificationDurationSeconds: number;
   quietHoursEnabled: boolean;
   quietHoursStart: string;
@@ -168,6 +170,8 @@ export const DEFAULT_CAT_SOUND_SETTINGS: CatSoundSettings = {
   voiceVolume: 0.7,
   soundEffectsVolume: 0.6,
   muteAll: false,
+  startupGreetingEnabled: true,
+  greetingCooldownMinutes: 240,
   notificationDurationSeconds: 15,
   quietHoursEnabled: false,
   quietHoursStart: '23:00',
@@ -185,6 +189,8 @@ export interface PersistedUserSettings extends Partial<CatSoundSettings> {
   petY: number | null;
   reviewTimeLocal: string;
   lastDismissedReviewDate: string | null;
+  lastGreetingAt?: string | null;
+  lastAppLaunchAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -583,6 +589,7 @@ export type CatAnimationState =
 export type CatBubbleSide = 'left' | 'right' | 'top';
 
 export type CatNotificationType =
+  | 'startup_greeting'
   | 'daily_review'
   | 'goal_completed'
   | 'milestone'
@@ -627,6 +634,13 @@ export interface CatAudioCommand {
   voiceText?: string;
 }
 
+export interface CatSpeechLifecycleEvent {
+  phase: 'start' | 'boundary' | 'end' | 'error';
+  speechId?: string;
+  charIndex?: number;
+  charLength?: number;
+}
+
 export interface CompanionAppStateSnapshot {
   petVisible: boolean;
   petMood: PetMood;
@@ -639,6 +653,7 @@ export interface CompanionAppStateSnapshot {
   bubbleSide?: CatBubbleSide;
   soundSettings?: CatSoundSettings;
   suppressLoudAudio?: boolean;
+  speechPulse?: number;
   activeSection: NavSection;
   monitoringStatus: MonitoringStatus;
   trackingEnabled: boolean;

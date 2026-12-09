@@ -1139,6 +1139,10 @@ export class CompanionSqliteDatabase {
       quiet_hours_enabled?: number;
       quiet_hours_start?: string;
       quiet_hours_end?: string;
+      startup_greeting_enabled?: number;
+      greeting_cooldown_minutes?: number;
+      last_greeting_at?: string | null;
+      last_app_launch_at?: string | null;
       created_at: string;
       updated_at: string;
     }>('SELECT * FROM user_settings WHERE id = 1');
@@ -1168,6 +1172,10 @@ export class CompanionSqliteDatabase {
       quietHoursEnabled: (row.quiet_hours_enabled ?? 0) === 1,
       quietHoursStart: row.quiet_hours_start ?? '23:00',
       quietHoursEnd: row.quiet_hours_end ?? '07:00',
+      startupGreetingEnabled: (row.startup_greeting_enabled ?? 1) === 1,
+      greetingCooldownMinutes: Number(row.greeting_cooldown_minutes ?? 240),
+      lastGreetingAt: row.last_greeting_at ?? null,
+      lastAppLaunchAt: row.last_app_launch_at ?? null,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -1195,6 +1203,10 @@ export class CompanionSqliteDatabase {
         | 'quietHoursEnabled'
         | 'quietHoursStart'
         | 'quietHoursEnd'
+        | 'startupGreetingEnabled'
+        | 'greetingCooldownMinutes'
+        | 'lastGreetingAt'
+        | 'lastAppLaunchAt'
       >
     >
   ): PersistedUserSettings {
@@ -1225,6 +1237,10 @@ export class CompanionSqliteDatabase {
            quiet_hours_enabled = ?,
            quiet_hours_start = ?,
            quiet_hours_end = ?,
+           startup_greeting_enabled = ?,
+           greeting_cooldown_minutes = ?,
+           last_greeting_at = ?,
+           last_app_launch_at = ?,
            updated_at = ?
        WHERE id = 1`,
       [
@@ -1246,6 +1262,10 @@ export class CompanionSqliteDatabase {
         (next.quietHoursEnabled ?? false) ? 1 : 0,
         next.quietHoursStart ?? '23:00',
         next.quietHoursEnd ?? '07:00',
+        (next.startupGreetingEnabled ?? true) ? 1 : 0,
+        next.greetingCooldownMinutes ?? 240,
+        next.lastGreetingAt ?? null,
+        next.lastAppLaunchAt ?? null,
         next.updatedAt,
       ]
     );

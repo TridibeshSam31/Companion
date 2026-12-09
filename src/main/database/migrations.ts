@@ -252,4 +252,41 @@ export const DATABASE_MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX IF NOT EXISTS idx_cat_notifications_created ON cat_notifications(created_at DESC);`,
     ],
   },
+  {
+    version: 5,
+    name: 'phase3_startup_greeting_and_cooldown',
+    statements: [
+      `ALTER TABLE user_settings ADD COLUMN startup_greeting_enabled INTEGER NOT NULL DEFAULT 1;`,
+      `ALTER TABLE user_settings ADD COLUMN greeting_cooldown_minutes INTEGER NOT NULL DEFAULT 240;`,
+      `ALTER TABLE user_settings ADD COLUMN last_greeting_at TEXT;`,
+      `ALTER TABLE user_settings ADD COLUMN last_app_launch_at TEXT;`,
+      `CREATE TABLE IF NOT EXISTS cat_notifications_v5 (
+        id TEXT PRIMARY KEY,
+        dedupe_key TEXT NOT NULL UNIQUE,
+        type TEXT NOT NULL CHECK (type IN (
+          'startup_greeting',
+          'daily_review',
+          'goal_completed',
+          'milestone',
+          'activity_insight',
+          'tracking_paused',
+          'weekly_review'
+        )),
+        title TEXT NOT NULL,
+        message TEXT NOT NULL,
+        priority TEXT NOT NULL CHECK (priority IN ('low', 'normal', 'high')),
+        created_at TEXT NOT NULL,
+        expires_at TEXT,
+        actions_json TEXT NOT NULL,
+        voice_text TEXT,
+        sound_effect TEXT NOT NULL,
+        dismissed_at TEXT,
+        sound_played_at TEXT
+      );`,
+      `INSERT INTO cat_notifications_v5 SELECT id, dedupe_key, type, title, message, priority, created_at, expires_at, actions_json, voice_text, sound_effect, dismissed_at, sound_played_at FROM cat_notifications;`,
+      `DROP TABLE cat_notifications;`,
+      `ALTER TABLE cat_notifications_v5 RENAME TO cat_notifications;`,
+      `CREATE INDEX IF NOT EXISTS idx_cat_notifications_created ON cat_notifications(created_at DESC);`,
+    ],
+  },
 ] as const;

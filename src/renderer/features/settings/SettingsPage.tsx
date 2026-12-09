@@ -93,6 +93,7 @@ export const SettingsPage: React.FC = () => {
     testCatVoice,
     testNotificationSound,
     triggerCatNotification,
+    previewStartupGreeting,
   } = useCompanionState();
 
   const [extensionIdInput, setExtensionIdInput] = useState('');
@@ -326,6 +327,50 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           <div className="grid gap-3 md:grid-cols-2">
+            <ToggleRow
+              id="setting-startup-greeting"
+              label="Startup greeting"
+              description="Cat visibly greets you and speaks warmly when you launch COMPANION."
+              checked={catSoundSettings.startupGreetingEnabled}
+              onChange={(checked) =>
+                void updateCatSoundSettings({ startupGreetingEnabled: checked })
+              }
+              badgeText="GREETING"
+            />
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-white/5 bg-surface-950/60 p-3.5">
+              <div>
+                <label
+                  htmlFor="setting-greeting-cooldown"
+                  className="text-sm font-medium text-slate-100"
+                >
+                  Greeting cooldown
+                </label>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Minimum time between startup greetings across launches.
+                </p>
+              </div>
+              <select
+                id="setting-greeting-cooldown"
+                value={catSoundSettings.greetingCooldownMinutes}
+                disabled={!catSoundSettings.startupGreetingEnabled}
+                onChange={(e) =>
+                  void updateCatSoundSettings({
+                    greetingCooldownMinutes: Number(e.target.value),
+                  })
+                }
+                className="rounded-xl border border-white/10 bg-surface-900 px-3 py-1.5 font-mono text-xs text-slate-100 focus:border-orange-400 focus:outline-none disabled:opacity-50"
+              >
+                <option value={0}>Every launch</option>
+                <option value={15}>15 minutes</option>
+                <option value={60}>1 hour</option>
+                <option value={240}>4 hours (Default)</option>
+                <option value={720}>12 hours</option>
+                <option value={1440}>Once per day</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-2">
             <div className="rounded-xl border border-white/5 bg-surface-950/60 p-3.5">
               <div className="flex items-center justify-between text-xs font-medium text-slate-200">
                 <label htmlFor="setting-voice-volume">Voice volume</label>
@@ -480,6 +525,13 @@ export const SettingsPage: React.FC = () => {
                 className="rounded-xl border border-white/15 bg-surface-800 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-surface-700"
               >
                 Test notification sound
+              </button>
+              <button
+                type="button"
+                onClick={() => void previewStartupGreeting()}
+                className="rounded-xl border border-amber-500/35 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25"
+              >
+                Preview Cat greeting
               </button>
               <button
                 type="button"

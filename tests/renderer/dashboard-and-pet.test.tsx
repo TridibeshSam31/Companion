@@ -497,6 +497,9 @@ function createMockCompanionApi(
     reportCatTalkingState: vi.fn().mockResolvedValue(undefined),
     speakOfflineFallback: vi.fn().mockResolvedValue(true),
     stopOfflineSpeech: vi.fn().mockResolvedValue(undefined),
+    notifyPetReady: vi.fn().mockResolvedValue(undefined),
+    catInteracted: vi.fn().mockResolvedValue(snapshot),
+    previewStartupGreeting: vi.fn().mockResolvedValue(null),
     updateMonitorSettings: vi.fn().mockResolvedValue(activityData),
     openPetContextMenu: vi.fn().mockResolvedValue(undefined),
     onAppStateChanged: vi.fn(() => () => {}),
@@ -505,6 +508,7 @@ function createMockCompanionApi(
     onActivityDataUpdated: vi.fn(() => () => {}),
     onDailyReportUpdated: vi.fn(() => () => {}),
     onCatAudioCommand: vi.fn(() => () => {}),
+    onCatSpeechEvent: vi.fn(() => () => {}),
   };
 }
 
@@ -582,10 +586,19 @@ describe('COMPANION Phase 1 Dashboard UI & Real Activity Integration', () => {
     expect(screen.getByText('Cat & Sounds')).toBeInTheDocument();
     expect(screen.getByLabelText('Enable Cat voice')).toBeChecked();
     expect(screen.getByLabelText('Enable sound effects')).toBeChecked();
+    expect(screen.getByLabelText('Startup greeting')).toBeChecked();
     fireEvent.click(screen.getByLabelText('Mute all audio'));
     expect(mockApi.updateCatSoundSettings).toHaveBeenCalledWith({ muteAll: true });
+    fireEvent.change(screen.getByLabelText('Greeting cooldown'), {
+      target: { value: '60' },
+    });
+    expect(mockApi.updateCatSoundSettings).toHaveBeenCalledWith({
+      greetingCooldownMinutes: 60,
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Test voice' }));
     expect(mockApi.testCatVoice).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Preview Cat greeting' }));
+    expect(mockApi.previewStartupGreeting).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Test notification sound' }));
     expect(mockApi.testNotificationSound).toHaveBeenCalledWith('notification_chime');
   });
@@ -723,9 +736,9 @@ describe('COMPANION Phase 1 Dashboard UI & Real Activity Integration', () => {
       screenX: 501,
       screenY: 501,
     });
-    expect(mockApi.openDashboard).toHaveBeenCalledTimes(1);
+    expect(mockApi.catInteracted).toHaveBeenCalledTimes(1);
 
-    // Drag (>= 5px movement) moves window without re-opening dashboard
+    // Drag (>= 5px movement) moves window without re-triggering click interaction
     fireEvent.pointerDown(hitbox, {
       button: 0,
       pointerId: 2,
@@ -744,7 +757,7 @@ describe('COMPANION Phase 1 Dashboard UI & Real Activity Integration', () => {
       screenY: 520,
     });
     expect(mockApi.movePetBy).toHaveBeenCalledWith({ deltaX: 30, deltaY: 20 });
-    expect(mockApi.openDashboard).toHaveBeenCalledTimes(1);
+    expect(mockApi.catInteracted).toHaveBeenCalledTimes(1);
 
     // Right-click opens pet context menu
     fireEvent.contextMenu(hitbox);

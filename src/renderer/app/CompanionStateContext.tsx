@@ -176,6 +176,7 @@ export interface CompanionContextValue {
     type: CatNotificationType,
     reportDate?: string
   ) => Promise<void>;
+  previewStartupGreeting: () => Promise<void>;
   dismissCatNotification: (notificationId: string) => Promise<void>;
   actOnNotification: (notificationId: string, actionId: string) => Promise<void>;
 }
@@ -867,6 +868,14 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
         s.muteAll ??
         snapshotSoundSettings?.muteAll ??
         DEFAULT_CAT_SOUND_SETTINGS.muteAll,
+      startupGreetingEnabled:
+        s.startupGreetingEnabled ??
+        snapshotSoundSettings?.startupGreetingEnabled ??
+        DEFAULT_CAT_SOUND_SETTINGS.startupGreetingEnabled,
+      greetingCooldownMinutes:
+        s.greetingCooldownMinutes ??
+        snapshotSoundSettings?.greetingCooldownMinutes ??
+        DEFAULT_CAT_SOUND_SETTINGS.greetingCooldownMinutes,
       notificationDurationSeconds:
         s.notificationDurationSeconds ??
         snapshotSoundSettings?.notificationDurationSeconds ??
@@ -924,6 +933,13 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
     },
     []
   );
+
+  const previewStartupGreeting = useCallback(async () => {
+    const notif = await window.companionApi?.previewStartupGreeting?.();
+    if (notif) {
+      setActiveNotification(notif);
+    }
+  }, []);
 
   const dismissCatNotification = useCallback(async (notificationId: string) => {
     setActiveNotification((prev) => (prev?.id === notificationId ? null : prev));
@@ -1006,6 +1022,7 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       testCatVoice,
       testNotificationSound,
       triggerCatNotification,
+      previewStartupGreeting,
       dismissCatNotification,
       actOnNotification,
     }),
@@ -1066,6 +1083,7 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       testCatVoice,
       testNotificationSound,
       triggerCatNotification,
+      previewStartupGreeting,
       dismissCatNotification,
       actOnNotification,
     ]

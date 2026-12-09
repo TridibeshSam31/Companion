@@ -23,20 +23,29 @@ export const FloatingPetView: React.FC = () => {
     useState<CatNotification | null>(null);
   const [bubbleSide, setBubbleSide] = useState<CatBubbleSide>('left');
   const [isEnteringNotification, setIsEnteringNotification] = useState(false);
+  const [localPhase, setLocalPhase] = useState<'none' | 'greeting' | 'curious'>('none');
   const [isTalking, setIsTalking] = useState(false);
+  const [speechPulse, setSpeechPulse] = useState(0);
 
   const [soundService] = useState(
     () =>
       new SoundService({
         onTalkingChange: (talking) => {
           setIsTalking(talking);
+          if (!talking) {
+            setSpeechPulse(0);
+          }
           void window.companionApi?.reportCatTalkingState?.(talking);
+        },
+        onBoundaryPulse: () => {
+          setSpeechPulse((prev) => prev + 1);
         },
       })
   );
 
   const prevNotificationIdRef = useRef<string | null>(null);
   const entranceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const phaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const dragOriginRef = useRef<{
     pointerId: number;
@@ -59,6 +68,10 @@ export const FloatingPetView: React.FC = () => {
       setMonitoringStatus(snapshot.monitoringStatus);
       setBubbleSide(snapshot.bubbleSide ?? 'left');
 
+      if (typeof snapshot.speechPulse === 'number') {
+        setSpeechPulse(snapshot.speechPulse);
+      }
+
       soundService.updateSettings(
         snapshot.soundSettings ?? DEFAULT_CAT_SOUND_SETTINGS,
         Boolean(snapshot.suppressLoudAudio)
@@ -73,9 +86,19 @@ export const FloatingPetView: React.FC = () => {
         if (entranceTimerRef.current) {
           clearTimeout(entranceTimerRef.current);
         }
+        if (phaseTimerRef.current) {
+          clearTimeout(phaseTimerRef.current);
+          phaseTimerRef.current = null;
+        }
         entranceTimerRef.current = setTimeout(() => {
           setIsEnteringNotification(false);
-        }, 420);
+          if (nextNotif.type === 'startup_greeting') {
+            setLocalPhase('greeting');
+            phaseTimerRef.current = setTimeout(() => {
+              setLocalPhase('none');
+            }, 600);
+          }
+        }, 380);
       } else if (!nextNotif) {
         prevNotificationIdRef.current = null;
         setIsEnteringNotification(false);
@@ -107,10 +130,16 @@ export const FloatingPetView: React.FC = () => {
       }
     });
 
+    // Signal Main process AFTER audio and state IPC listeners are registered so startup cues never drop.
+    void api.notifyPetReady?.();
+
     return () => {
       cancelled = true;
       if (entranceTimerRef.current) {
         clearTimeout(entranceTimerRef.current);
+      }
+      if (phaseTimerRef.current) {
+        clearTimeout(phaseTimerRef.current);
       }
       unsubState();
       unsubAudio?.();
@@ -170,10 +199,19 @@ export const FloatingPetView: React.FC = () => {
     setIsDragging(false);
 
     if (wasClick) {
-      void soundService.playSoundEffect('soft_idle');
-      setMood('happy');
-      void window.companionApi?.setPetMood('happy');
-      void window.companionApi?.openDashboard();
+      if (window.companionApi?.catInteracted) {
+        setLocalPhase('curious');
+        void window.companionApi.catInteracted();
+        if (phaseTimerRef.current) {
+          clearTimeout(phaseTimerRef.current);
+        }
+        phaseTimerRef.current = setTimeout(() => setLocalPhase('none'), 380);
+      } else {
+        void soundService.playSoundEffect('soft_idle');
+        setMood('happy');
+        void window.companionApi?.setPetMood('happy');
+        void window.companionApi?.openDashboard();
+      }
     }
   };
 
@@ -185,18 +223,26 @@ export const FloatingPetView: React.FC = () => {
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      void soundService.playSoundEffect('soft_idle');
-      void window.companionApi?.openDashboard();
+      if (window.companionApi?.catInteracted) {
+        void window.companionApi.catInteracted();
+      } else {
+        void soundService.playSoundEffect('soft_idle');
+        void window.companionApi?.openDashboard();
+      }
     }
   };
 
-  const animationState = resolveCatAnimationState({
+  const baseAnimationState = resolveCatAnimationState({
     petMood: mood,
     hasActiveNotification: Boolean(activeNotification),
     isEnteringNotification,
     isTalking,
     isHovered: hovered,
   });
+  const animationState =
+    !isTalking && !isEnteringNotification && localPhase !== 'none'
+      ? localPhase
+      : baseAnimationState;
 
   const statusText =
     monitoringStatus === 'active'
@@ -243,6 +289,7 @@ export const FloatingPetView: React.FC = () => {
           mood={mood}
           animationState={animationState}
           lookDirection={activeNotification ? bubbleSide : null}
+          speechPulse={speechPulse}
           hovered={hovered}
           size={136}
         />

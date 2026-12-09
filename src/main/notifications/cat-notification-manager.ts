@@ -43,6 +43,12 @@ export function normalizeCatSoundSettings(
     soundEffectsVolume:
       settings?.soundEffectsVolume ?? DEFAULT_CAT_SOUND_SETTINGS.soundEffectsVolume,
     muteAll: settings?.muteAll ?? DEFAULT_CAT_SOUND_SETTINGS.muteAll,
+    startupGreetingEnabled:
+      settings?.startupGreetingEnabled ??
+      DEFAULT_CAT_SOUND_SETTINGS.startupGreetingEnabled,
+    greetingCooldownMinutes:
+      settings?.greetingCooldownMinutes ??
+      DEFAULT_CAT_SOUND_SETTINGS.greetingCooldownMinutes,
     notificationDurationSeconds:
       settings?.notificationDurationSeconds ??
       DEFAULT_CAT_SOUND_SETTINGS.notificationDurationSeconds,
@@ -299,11 +305,11 @@ export class CatNotificationManager {
       dedupeKey: `daily_review:${reportDate}`,
       type: 'daily_review',
       title: 'Daily Review Ready',
-      message: "Hey! Your daily review is ready. Let's see how you spent today!",
+      message: "Your daily review is ready! Want to see how you spent your day?",
       priority: 'high',
       durationSeconds,
       soundEffect: 'notification_chime',
-      voiceText: "Hey! Your daily review is ready. Let's see how you spent today!",
+      voiceText: "Your daily review is ready! Want to see how you spent your day?",
       actions: [
         {
           id: 'show_my_activity',
@@ -317,6 +323,87 @@ export class CatNotificationManager {
           kind: 'dismiss',
         },
       ],
+    };
+  }
+
+  public shouldTriggerStartupGreeting(
+    settings: Pick<
+      PersistedUserSettings,
+      | 'startupGreetingEnabled'
+      | 'greetingCooldownMinutes'
+      | 'lastGreetingAt'
+      | 'quietHoursEnabled'
+      | 'quietHoursStart'
+      | 'quietHoursEnd'
+    >,
+    now: Date = this.now()
+  ): boolean {
+    if (settings.startupGreetingEnabled === false) {
+      return false;
+    }
+    if (isWithinQuietHours(normalizeCatSoundSettings(settings), now)) {
+      return false;
+    }
+    const cooldownMin =
+      settings.greetingCooldownMinutes ??
+      DEFAULT_CAT_SOUND_SETTINGS.greetingCooldownMinutes;
+    if (cooldownMin > 0 && settings.lastGreetingAt) {
+      const lastMs = Date.parse(settings.lastGreetingAt);
+      if (Number.isFinite(lastMs) && now.getTime() - lastMs < cooldownMin * 60_000) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  public buildStartupGreetingNotification(options: {
+    isFirstLaunch: boolean;
+    lastAppLaunchAt?: string | null;
+    durationSeconds?: number;
+    now?: Date;
+    dedupeKey?: string;
+  }): {
+    kind: 'first_launch' | 'long_break' | 'regular';
+    input: CreateCatNotificationInput;
+  } {
+    const nowDate = options.now ?? this.now();
+    let kind: 'first_launch' | 'long_break' | 'regular' = 'regular';
+    let message =
+      "Hey! Welcome back. Ready to make today count? I hope you achieve everything you're working towards!";
+
+    if (options.isFirstLaunch) {
+      kind = 'first_launch';
+      message =
+        "Hey there! I'm so happy you're here. Let's make today a great one. I hope you achieve all your goals!";
+    } else if (options.lastAppLaunchAt) {
+      const prevMs = Date.parse(options.lastAppLaunchAt);
+      const longBreakMs = 48 * 60 * 60_000;
+      if (Number.isFinite(prevMs) && nowDate.getTime() - prevMs >= longBreakMs) {
+        kind = 'long_break';
+        message =
+          "Hey, you're back! I've missed having you around. Let's get back on track, one step at a time.";
+      }
+    }
+
+    return {
+      kind,
+      input: {
+        dedupeKey:
+          options.dedupeKey ?? `startup_greeting:${nowDate.getTime()}`,
+        type: 'startup_greeting',
+        title:
+          kind === 'first_launch'
+            ? 'Nice to Meet You!'
+            : kind === 'long_break'
+              ? 'Welcome Back!'
+              : 'Good to See You!',
+        message,
+        priority: 'normal',
+        durationSeconds: options.durationSeconds ?? 15,
+        soundEffect: 'soft_idle',
+        voiceText: message,
+        actions: [{ id: 'later', label: 'Thanks!', kind: 'dismiss' }],
+      },
     };
   }
 }

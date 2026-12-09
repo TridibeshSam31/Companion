@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { OfflineWindowsSapiVoice } from '../../src/main/audio/offline-sapi-voice';
 import { CompanionSqliteDatabase } from '../../src/main/database/sqlite-database';
 import {
   CatNotificationManager,
@@ -236,4 +237,100 @@ describe('Bubble Geometry, Multi-Monitor Bounds & IPC Validators', () => {
     expect(presentCatNotification).toHaveBeenCalledTimes(1);
     expect(dashboardOpenOrFocus).not.toHaveBeenCalled();
   });
+});
+
+describe('Startup Greeting Cooldown, Context Variants & Offline Windows SAPI5 Lifecycle', () => {
+  it('enforces startup greeting toggle, quiet hours, cooldown window, and selects first/regular/long-break messages', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'companion-greeting-'));
+    const dbPath = join(dir, 'companion.db');
+
+    try {
+      const db = new CompanionSqliteDatabase(dbPath);
+      await db.initialize();
+
+      const now = new Date(2026, 11, 9, 14, 0, 0);
+      const manager = new CatNotificationManager(db, { now: () => now });
+
+      const firstLaunch = manager.buildStartupGreetingNotification({
+        isFirstLaunch: true,
+        now,
+      });
+      expect(firstLaunch.kind).toBe('first_launch');
+      expect(firstLaunch.input.type).toBe('startup_greeting');
+      expect(firstLaunch.input.message).toContain("Hey there! I'm so happy you're here.");
+
+      const longBreak = manager.buildStartupGreetingNotification({
+        isFirstLaunch: false,
+        lastAppLaunchAt: new Date(now.getTime() - 72 * 60 * 60_000).toISOString(),
+        now,
+      });
+      expect(longBreak.kind).toBe('long_break');
+      expect(longBreak.input.message).toContain("Hey, you're back!");
+
+      const regular = manager.buildStartupGreetingNotification({
+        isFirstLaunch: false,
+        lastAppLaunchAt: new Date(now.getTime() - 5 * 60 * 60_000).toISOString(),
+        now,
+      });
+      expect(regular.kind).toBe('regular');
+      expect(regular.input.message).toContain('Welcome back');
+
+      // Cooldown enforcement
+      const baseSettings = db.updateUserSettings({
+        startupGreetingEnabled: true,
+        greetingCooldownMinutes: 240,
+        lastGreetingAt: new Date(now.getTime() - 60 * 60_000).toISOString(),
+      });
+      expect(manager.shouldTriggerStartupGreeting(baseSettings, now)).toBe(false);
+
+      // Expired cooldown allows greeting cleanly
+      const expiredSettings = db.updateUserSettings({
+        lastGreetingAt: new Date(now.getTime() - 250 * 60_000).toISOString(),
+      });
+      expect(manager.shouldTriggerStartupGreeting(expiredSettings, now)).toBe(true);
+
+      // Quiet hours suppress startup greeting
+      const quietSettings = db.updateUserSettings({
+        quietHoursEnabled: true,
+        quietHoursStart: '13:00',
+        quietHoursEnd: '15:00',
+      });
+      expect(manager.shouldTriggerStartupGreeting(quietSettings, now)).toBe(false);
+
+      // Disabled toggle suppresses startup greeting
+      const disabledSettings = db.updateUserSettings({
+        quietHoursEnabled: false,
+        startupGreetingEnabled: false,
+      });
+      expect(manager.shouldTriggerStartupGreeting(disabledSettings, now)).toBe(false);
+
+      db.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it(
+    'initializes pre-warmed Windows SAPI5 voice worker and emits start/boundary/end events cleanly',
+    async () => {
+      if (process.platform !== 'win32') {
+        return;
+      }
+      const sapi = new OfflineWindowsSapiVoice();
+      const events: string[] = [];
+      try {
+        const warmed = await sapi.warmUp();
+        expect(warmed).toBe(true);
+        const ok = await sapi.speak('Hi there!', 0.15, {
+          onEvent: (evt) => events.push(evt.phase),
+        });
+        expect(ok).toBe(true);
+        expect(events).toContain('start');
+        expect(events[events.length - 1]).toBe('end');
+      } finally {
+        sapi.dispose();
+      }
+    },
+    20000
+  );
 });

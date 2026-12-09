@@ -51,6 +51,9 @@ export class PetStateManager {
   private celebratingGoalTitle: string | null = null;
   private dailyReviewReadyDate: string | null = null;
   private reportFailedError: string | null = null;
+  private transientMood: PetMood | null = null;
+  private transientMessage: string | null = null;
+  private transientUntilMs = 0;
   private latestMessage: string | null = null;
 
   public getMood(): PetMood {
@@ -65,6 +68,21 @@ export class PetStateManager {
     this.wakeUpUntilMs = 0;
     this.celebratingUntilMs = 0;
     this.currentMood = mood;
+    return this.currentMood;
+  }
+
+  public setTransientReaction(
+    mood: PetMood,
+    message: string | null,
+    durationMs = 2500
+  ): PetMood {
+    this.transientMood = mood;
+    this.transientMessage = message;
+    this.transientUntilMs = Date.now() + durationMs;
+    this.currentMood = mood;
+    if (message !== null) {
+      this.latestMessage = message;
+    }
     return this.currentMood;
   }
 
@@ -105,6 +123,16 @@ export class PetStateManager {
     >
   ): PetMood {
     const nowMs = Date.now();
+    if (this.transientMood && nowMs < this.transientUntilMs) {
+      this.currentMood = this.transientMood;
+      if (this.transientMessage !== null) {
+        this.latestMessage = this.transientMessage;
+      }
+      return this.currentMood;
+    }
+    this.transientMood = null;
+    this.transientMessage = null;
+
     const hasRecentWakeUp = nowMs < this.wakeUpUntilMs;
     const isCelebratingGoal = nowMs < this.celebratingUntilMs;
 

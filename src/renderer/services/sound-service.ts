@@ -8,12 +8,19 @@ import celebrateUrl from '../assets/sounds/celebrate.wav';
 import chimeUrl from '../assets/sounds/chime.wav';
 import softUrl from '../assets/sounds/soft.wav';
 
+export interface VoiceSynthesisCallbacks {
+  onStart?: () => void;
+  onBoundary?: (charIndex?: number, charLength?: number) => void;
+  onEnd?: () => void;
+  onError?: () => void;
+}
+
 export interface VoiceSynthesisProvider {
   isAvailable(): boolean;
   speak(
     text: string,
     volume: number,
-    callbacks: { onStart?: () => void; onEnd?: () => void }
+    callbacks: VoiceSynthesisCallbacks
   ): Promise<boolean>;
   cancel(): void;
 }
@@ -51,12 +58,12 @@ const SYNTH_NOTES: Record<
   ],
 };
 
-function selectFriendlyOfflineVoice(
+export function selectFriendlyOfflineVoice(
   voices: readonly SpeechSynthesisVoice[]
 ): SpeechSynthesisVoice | null {
   const localVoices = voices.filter((v) => v.localService !== false);
   const pool = localVoices.length > 0 ? localVoices : voices;
-  const preferredNames = ['Zira', 'Aria', 'Jenny', 'Hazel', 'Libby', 'Natural'];
+  const preferredNames = ['Jenny', 'Aria', 'Zira', 'Hazel', 'Libby', 'Natural'];
   for (const name of preferredNames) {
     const match = pool.find(
       (v) =>
@@ -68,22 +75,47 @@ function selectFriendlyOfflineVoice(
   return pool.find((v) => v.lang.toLowerCase().startsWith('en')) ?? pool[0] ?? null;
 }
 
+async function resolveBrowserVoices(
+  synth: SpeechSynthesis
+): Promise<readonly SpeechSynthesisVoice[]> {
+  const immediate = synth.getVoices?.() ?? [];
+  if (immediate.length > 0) {
+    return immediate;
+  }
+  return new Promise<readonly SpeechSynthesisVoice[]>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      synth.removeEventListener?.('voiceschanged', finish);
+      resolve(synth.getVoices?.() ?? []);
+    };
+    synth.addEventListener?.('voiceschanged', finish);
+    setTimeout(finish, 250);
+  });
+}
+
 export class BrowserAndSapiVoiceProvider implements VoiceSynthesisProvider {
   private activePlaybackToken = 0;
+  private activeUnsubSpeech: (() => void) | null = null;
 
   public isAvailable(): boolean {
     if (typeof window === 'undefined') {
       return false;
     }
     return (
-      typeof window.speechSynthesis !== 'undefined' ||
-      Boolean(window.companionApi?.speakOfflineFallback)
+      Boolean(window.companionApi?.speakOfflineFallback) ||
+      typeof window.speechSynthesis !== 'undefined'
     );
   }
 
   public cancel(): void {
     this.activePlaybackToken += 1;
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    if (this.activeUnsubSpeech) {
+      this.activeUnsubSpeech();
+      this.activeUnsubSpeech = null;
+    }
+    if (typeof window !== 'undefined' && typeof window.speechSynthesis !== 'undefined') {
       try {
         window.speechSynthesis.cancel();
       } catch {
@@ -96,7 +128,7 @@ export class BrowserAndSapiVoiceProvider implements VoiceSynthesisProvider {
   public async speak(
     text: string,
     volume: number,
-    callbacks: { onStart?: () => void; onEnd?: () => void }
+    callbacks: VoiceSynthesisCallbacks
   ): Promise<boolean> {
     const trimmed = text.trim();
     if (!trimmed) {
@@ -107,84 +139,162 @@ export class BrowserAndSapiVoiceProvider implements VoiceSynthesisProvider {
     this.cancel();
     const myToken = this.activePlaybackToken;
 
+    // 1. Primary on Windows desktop: Pre-warmed Main-Process SAPI5 worker with authentic SpeakStarted/SpeakProgress/SpeakCompleted events
+    if (typeof window !== 'undefined' && window.companionApi?.speakOfflineFallback) {
+      const sapiOk = await this.speakViaMainSapi(trimmed, volume, myToken, callbacks);
+      if (sapiOk || this.activePlaybackToken !== myToken) {
+        return sapiOk;
+      }
+    }
+
+    // 2. Fallback / Non-Windows: Browser Web Speech API with fast start watchdog & boundary tracking
     if (
       typeof window !== 'undefined' &&
-      'speechSynthesis' in window &&
+      typeof window.speechSynthesis !== 'undefined' &&
       typeof SpeechSynthesisUtterance !== 'undefined'
     ) {
-      const synth = window.speechSynthesis;
-      const voices = synth.getVoices?.() ?? [];
-      const selectedVoice = selectFriendlyOfflineVoice(voices);
-
-      // On Windows Chromium, local voices are available synchronously or fall back cleanly to Main SAPI.
-      if (voices.length > 0 || !window.companionApi?.speakOfflineFallback) {
-        const result = await new Promise<boolean>((resolve) => {
-          let settled = false;
-          const finish = (ok: boolean) => {
-            if (settled) return;
-            settled = true;
-            if (this.activePlaybackToken === myToken) {
-              callbacks.onEnd?.();
-            }
-            resolve(ok);
-          };
-
-          try {
-            const utterance = new SpeechSynthesisUtterance(trimmed);
-            if (selectedVoice) {
-              utterance.voice = selectedVoice;
-            }
-            utterance.volume = Math.max(0, Math.min(1, volume));
-            utterance.pitch = 1.12;
-            utterance.rate = 1.0;
-
-            const guardTimer = setTimeout(() => finish(false), 18_000);
-            utterance.onstart = () => {
-              if (this.activePlaybackToken === myToken) {
-                callbacks.onStart?.();
-              }
-            };
-            utterance.onend = () => {
-              clearTimeout(guardTimer);
-              finish(true);
-            };
-            utterance.onerror = () => {
-              clearTimeout(guardTimer);
-              finish(false);
-            };
-
-            synth.speak(utterance);
-          } catch {
-            finish(false);
-          }
-        });
-
-        if (result || this.activePlaybackToken !== myToken) {
-          return result;
-        }
-      }
+      return this.speakViaBrowserSynth(trimmed, volume, myToken, callbacks);
     }
 
-    // Offline Windows SAPI5 fallback inside Main Process
-    if (typeof window !== 'undefined' && window.companionApi?.speakOfflineFallback) {
-      if (this.activePlaybackToken === myToken) {
-        callbacks.onStart?.();
-      }
-      try {
-        const ok = await window.companionApi.speakOfflineFallback(trimmed, volume);
-        if (this.activePlaybackToken === myToken) {
-          callbacks.onEnd?.();
-        }
-        return ok;
-      } catch {
-        if (this.activePlaybackToken === myToken) {
-          callbacks.onEnd?.();
-        }
-        return false;
-      }
-    }
-
+    callbacks.onError?.();
     return false;
+  }
+
+  private async speakViaMainSapi(
+    text: string,
+    volume: number,
+    myToken: number,
+    callbacks: VoiceSynthesisCallbacks
+  ): Promise<boolean> {
+    const api = window.companionApi;
+    if (!api?.speakOfflineFallback) {
+      return false;
+    }
+
+    let started = false;
+    let ended = false;
+    const unsub = api.onCatSpeechEvent?.((evt) => {
+      if (this.activePlaybackToken !== myToken) {
+        return;
+      }
+      if (evt.phase === 'start' && !started) {
+        started = true;
+        callbacks.onStart?.();
+      } else if (evt.phase === 'boundary') {
+        callbacks.onBoundary?.(evt.charIndex, evt.charLength);
+      } else if (evt.phase === 'end' && !ended) {
+        ended = true;
+        callbacks.onEnd?.();
+      } else if (evt.phase === 'error' && !ended) {
+        ended = true;
+        callbacks.onError?.();
+      }
+    });
+    this.activeUnsubSpeech = unsub ?? null;
+
+    try {
+      const ok = await api.speakOfflineFallback(text, volume);
+      if (this.activePlaybackToken === myToken) {
+        if (!started && ok) {
+          callbacks.onStart?.();
+        }
+        if (!ended) {
+          if (ok) {
+            callbacks.onEnd?.();
+          } else {
+            callbacks.onError?.();
+          }
+        }
+      }
+      return ok;
+    } catch {
+      if (this.activePlaybackToken === myToken && !ended) {
+        callbacks.onError?.();
+      }
+      return false;
+    } finally {
+      if (this.activeUnsubSpeech === unsub) {
+        this.activeUnsubSpeech = null;
+      }
+      unsub?.();
+    }
+  }
+
+  private async speakViaBrowserSynth(
+    text: string,
+    volume: number,
+    myToken: number,
+    callbacks: VoiceSynthesisCallbacks
+  ): Promise<boolean> {
+    const synth = window.speechSynthesis;
+    const voices = await resolveBrowserVoices(synth);
+    if (this.activePlaybackToken !== myToken) {
+      return false;
+    }
+    const selectedVoice = selectFriendlyOfflineVoice(voices);
+
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      let started = false;
+
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(startWatchdog);
+        clearTimeout(maxDurationGuard);
+        if (this.activePlaybackToken === myToken) {
+          if (ok) {
+            callbacks.onEnd?.();
+          } else {
+            callbacks.onError?.();
+          }
+        }
+        resolve(ok);
+      };
+
+      // Fail fast (~1.2s) if Chromium's speech dispatcher silently stalls without firing onstart.
+      const startWatchdog = setTimeout(() => {
+        if (!started) {
+          try {
+            synth.cancel();
+          } catch {
+            // Ignore
+          }
+          finish(false);
+        }
+      }, 1200);
+
+      const maxDurationGuard = setTimeout(() => finish(false), 18_000);
+
+      try {
+        const utterance = new SpeechSynthesisUtterance(text);
+        if (selectedVoice) {
+          utterance.voice = selectedVoice;
+        }
+        utterance.volume = Math.max(0, Math.min(1, volume));
+        utterance.pitch = 1.1;
+        utterance.rate = 1.0;
+
+        utterance.onstart = () => {
+          started = true;
+          clearTimeout(startWatchdog);
+          if (this.activePlaybackToken === myToken) {
+            callbacks.onStart?.();
+          }
+        };
+        utterance.onboundary = (event) => {
+          if (this.activePlaybackToken === myToken) {
+            callbacks.onBoundary?.(event.charIndex, event.charLength);
+          }
+        };
+        utterance.onend = () => finish(true);
+        utterance.onerror = () => finish(false);
+
+        synth.speak(utterance);
+      } catch {
+        finish(false);
+      }
+    });
   }
 }
 
@@ -279,17 +389,20 @@ export class SoundService {
   private readonly voiceProvider: VoiceSynthesisProvider;
   private readonly sfxPlayer: SoundEffectPlayer;
   private readonly onTalkingChange?: (talking: boolean) => void;
+  private readonly onBoundaryPulse?: () => void;
 
   constructor(options: {
     initialSettings?: CatSoundSettings;
     voiceProvider?: VoiceSynthesisProvider;
     sfxPlayer?: SoundEffectPlayer;
     onTalkingChange?: (talking: boolean) => void;
+    onBoundaryPulse?: () => void;
   } = {}) {
     this.settings = options.initialSettings ?? { ...DEFAULT_CAT_SOUND_SETTINGS };
     this.voiceProvider = options.voiceProvider ?? new BrowserAndSapiVoiceProvider();
     this.sfxPlayer = options.sfxPlayer ?? new BundledAndWebAudioPlayer();
     this.onTalkingChange = options.onTalkingChange;
+    this.onBoundaryPulse = options.onBoundaryPulse;
   }
 
   public getSettings(): CatSoundSettings {
@@ -347,6 +460,10 @@ export class SoundService {
       !this.settings.catVoiceEnabled ||
       this.settings.voiceVolume <= 0
     ) {
+      if (this.isSpeaking) {
+        this.isSpeaking = false;
+        this.onTalkingChange?.(false);
+      }
       return false;
     }
     try {
@@ -355,7 +472,14 @@ export class SoundService {
           this.isSpeaking = true;
           this.onTalkingChange?.(true);
         },
+        onBoundary: () => {
+          this.onBoundaryPulse?.();
+        },
         onEnd: () => {
+          this.isSpeaking = false;
+          this.onTalkingChange?.(false);
+        },
+        onError: () => {
           this.isSpeaking = false;
           this.onTalkingChange?.(false);
         },
@@ -380,11 +504,16 @@ export class SoundService {
       this.playedNotificationIds.add(params.notificationId);
     }
 
+    let sfxPlayed = false;
     if (params.soundEffect && params.soundEffect !== 'none') {
-      await this.playSoundEffect(params.soundEffect);
+      sfxPlayed = await this.playSoundEffect(params.soundEffect);
     }
 
     if (params.voiceText) {
+      if (sfxPlayed) {
+        // Brief pause after chime start so the chime doesn't step on the opening syllable.
+        await new Promise((r) => setTimeout(r, 240));
+      }
       await this.speak(params.voiceText);
     }
   }

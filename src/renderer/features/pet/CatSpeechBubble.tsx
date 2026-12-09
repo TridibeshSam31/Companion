@@ -23,9 +23,43 @@ export const CatSpeechBubble: React.FC<CatSpeechBubbleProps> = ({
   onDismiss,
   isClosing = false,
 }) => {
+  const fullMessage = notification?.message ?? '';
+  const notifId = notification?.id ?? null;
+  const isStartupGreeting = notification?.type === 'startup_greeting';
+  const [revealedCount, setRevealedCount] = useState(fullMessage.length);
+
+  useEffect(() => {
+    if (!notifId || !fullMessage) {
+      setRevealedCount(0);
+      return;
+    }
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reducedMotion || !isStartupGreeting) {
+      setRevealedCount(fullMessage.length);
+      return;
+    }
+
+    // Smooth typing reveal for startup greeting without delaying action buttons.
+    setRevealedCount(Math.min(8, fullMessage.length));
+    const interval = setInterval(() => {
+      setRevealedCount((prev) => {
+        if (prev >= fullMessage.length) {
+          clearInterval(interval);
+          return prev;
+        }
+        return Math.min(fullMessage.length, prev + 4);
+      });
+    }, 28);
+    return () => clearInterval(interval);
+  }, [notifId, fullMessage, isStartupGreeting]);
+
   if (!notification) {
     return null;
   }
+
+  const visibleMessage = fullMessage.slice(0, revealedCount);
 
   return (
     <div className="relative flex h-full w-full items-center justify-center p-3">
@@ -74,7 +108,7 @@ export const CatSpeechBubble: React.FC<CatSpeechBubbleProps> = ({
         </div>
 
         <p className="text-xs leading-relaxed text-slate-100">
-          {notification.message}
+          {visibleMessage}
         </p>
 
         <div className="mt-3 flex flex-wrap items-center justify-end gap-2">

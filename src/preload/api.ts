@@ -37,6 +37,7 @@ import type {
   CatAudioCommand,
   CatNotificationType,
   CatSoundEffect,
+  CatSpeechLifecycleEvent,
   CompanionAppStateSnapshot,
   DailyReport,
   InsightsTrendFilter,
@@ -347,6 +348,12 @@ export function createCompanionBridgeApi(
 
     stopOfflineSpeech: () => ipc.invoke(IPC_CHANNELS.STOP_OFFLINE_SPEECH),
 
+    notifyPetReady: () => ipc.invoke(IPC_CHANNELS.NOTIFY_PET_READY),
+
+    catInteracted: () => ipc.invoke(IPC_CHANNELS.CAT_INTERACTED),
+
+    previewStartupGreeting: () => ipc.invoke(IPC_CHANNELS.PREVIEW_STARTUP_GREETING),
+
     onAppStateChanged: (listener: (snapshot: CompanionAppStateSnapshot) => void) => {
       const wrapped = (
         _event: IpcRendererEvent,
@@ -409,6 +416,16 @@ export function createCompanionBridgeApi(
       ipc.on(IPC_CHANNELS.CAT_AUDIO_COMMAND, wrapped);
       return () => {
         ipc.removeListener(IPC_CHANNELS.CAT_AUDIO_COMMAND, wrapped);
+      };
+    },
+
+    onCatSpeechEvent: (listener: (event: CatSpeechLifecycleEvent) => void) => {
+      const wrapped = (_event: IpcRendererEvent, speechEvent: CatSpeechLifecycleEvent) => {
+        listener(speechEvent);
+      };
+      ipc.on(IPC_CHANNELS.CAT_SPEECH_EVENT, wrapped);
+      return () => {
+        ipc.removeListener(IPC_CHANNELS.CAT_SPEECH_EVENT, wrapped);
       };
     },
   };

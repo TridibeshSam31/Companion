@@ -80,6 +80,8 @@ const appRootDir = resolve(__dirname, '../..');
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
+} else if (typeof app.commandLine?.appendSwitch === 'function') {
+  app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 }
 
 let isQuitting = false;
@@ -102,19 +104,54 @@ let petManager: PetWindowManager | null = null;
 let bubbleManager: BubbleWindowManager | null = null;
 let dashboardManager: DashboardWindowManager | null = null;
 let isCatTalking = false;
+let speechPulse = 0;
+let petRendererReady = false;
+const pendingAudioCommands: CatAudioCommand[] = [];
+let startupGreetingEvaluated = false;
+let launchContext: { isFirstLaunch: boolean; prevAppLaunchAt: string | null } = {
+  isFirstLaunch: false,
+  prevAppLaunchAt: null,
+};
+let lastClickSpeechAtMs = 0;
+let lastReturnNoticeAtMs = 0;
 let bubbleExpiryTimer: NodeJS.Timeout | null = null;
+let transientReactionTimer: NodeJS.Timeout | null = null;
 
 function isAudioSuppressed(soundSettings: CatSoundSettings): boolean {
   if (soundSettings.muteAll) return true;
   if (isWithinQuietHours(soundSettings, new Date())) return true;
   if (dashboardManager?.getWindow()?.isFullScreen()) return true;
+  if (sapiVoice.getLastKnownFullscreen()) return true;
   return false;
 }
 
 function sendCatAudioCommand(cmd: CatAudioCommand): void {
   const petWin = petManager?.getWindow();
-  if (petWin && !petWin.isDestroyed()) {
-    petWin.webContents.send(IPC_CHANNELS.CAT_AUDIO_COMMAND, cmd);
+  if (
+    !petRendererReady ||
+    !petWin ||
+    petWin.isDestroyed() ||
+    petWin.webContents.isLoading()
+  ) {
+    if (cmd.command === 'stop') {
+      pendingAudioCommands.length = 0;
+    }
+    pendingAudioCommands.push(cmd);
+    return;
+  }
+  petWin.webContents.send(IPC_CHANNELS.CAT_AUDIO_COMMAND, cmd);
+}
+
+function flushPendingCatAudioCommands(): void {
+  const petWin = petManager?.getWindow();
+  if (!petRendererReady || !petWin || petWin.isDestroyed()) {
+    return;
+  }
+  while (pendingAudioCommands.length > 0) {
+    const nextCmd = pendingAudioCommands.shift();
+    if (nextCmd) {
+      petWin.webContents.send(IPC_CHANNELS.CAT_AUDIO_COMMAND, nextCmd);
+    }
   }
 }
 
@@ -167,6 +204,7 @@ function buildFullSnapshot(): CompanionAppStateSnapshot {
         : petMood === 'resting'
           ? 'idle'
           : petMood,
+    speechPulse,
   };
 }
 
@@ -713,17 +751,69 @@ const controller: CompanionIpcController = {
     if (!soundSettings.catVoiceEnabled || isAudioSuppressed(soundSettings)) {
       return Promise.resolve(false);
     }
-    return sapiVoice.speak(text, volume, {
-      onTalkingChange: (talking) => {
-        isCatTalking = talking;
-        broadcastAppState();
-      },
-    });
+    return sapiVoice.speak(text, volume);
   },
   stopOfflineSpeech: () => {
     sapiVoice.stop();
     isCatTalking = false;
     broadcastAppState();
+  },
+  notifyPetReady: () => {
+    petRendererReady = true;
+    flushPendingCatAudioCommands();
+    void evaluateAndRunStartupGreeting();
+  },
+  catInteracted: () => {
+    if (transientReactionTimer) {
+      clearTimeout(transientReactionTimer);
+      transientReactionTimer = null;
+    }
+    petStateManager.setTransientReaction('curious', 'Hey! Need something?', 550);
+    broadcastAppState();
+
+    transientReactionTimer = setTimeout(() => {
+      petStateManager.setTransientReaction('happy', null, 2000);
+      broadcastAppState();
+      transientReactionTimer = setTimeout(() => {
+        if (activityService && petStateManager.getMood() !== 'celebrating') {
+          petStateManager.setTransientReaction('resting', null, 50);
+          broadcastAppState();
+        }
+      }, 2050);
+      transientReactionTimer.unref?.();
+    }, 360);
+    transientReactionTimer.unref?.();
+
+    const nowMs = Date.now();
+    const soundSettings = normalizeCatSoundSettings(db?.getUserSettings());
+    if (!isAudioSuppressed(soundSettings)) {
+      sendCatAudioCommand({ command: 'play_sfx', soundEffect: 'soft_idle' });
+      if (soundSettings.catVoiceEnabled && nowMs - lastClickSpeechAtMs >= 5000) {
+        lastClickSpeechAtMs = nowMs;
+        sendCatAudioCommand({
+          command: 'speak_text',
+          voiceText: 'Hey! Need something?',
+        });
+      }
+    }
+
+    dashboardManager?.openOrFocus();
+    return broadcastAppState();
+  },
+  previewStartupGreeting: () => {
+    if (!catNotificationManager) {
+      return null;
+    }
+    const settings = db?.getUserSettings();
+    const soundSettings = normalizeCatSoundSettings(settings);
+    const built = catNotificationManager.buildStartupGreetingNotification({
+      isFirstLaunch: false,
+      lastAppLaunchAt: launchContext.prevAppLaunchAt,
+      durationSeconds: soundSettings.notificationDurationSeconds,
+      dedupeKey: `startup_greeting_preview:${Date.now()}`,
+    });
+    petStateManager.setTransientReaction('happy', null, 4000);
+    return presentCatNotification(built.input);
   },
   openPetContextMenu: () => {
     const petWin = petManager?.getWindow();
@@ -786,8 +876,32 @@ async function initializeCompanionApp(): Promise<void> {
   db = new CompanionSqliteDatabase(dbPath);
   await db.initialize();
   const initialSettings = db.getUserSettings();
+  launchContext = {
+    isFirstLaunch: !initialSettings.lastAppLaunchAt,
+    prevAppLaunchAt: initialSettings.lastAppLaunchAt ?? null,
+  };
+  db.updateUserSettings({ lastAppLaunchAt: new Date().toISOString() });
+
   reportsRepo = new ReportsRepository(db);
   catNotificationManager = new CatNotificationManager(db);
+
+  sapiVoice.setEventListener((speechEvent) => {
+    const petWin = petManager?.getWindow();
+    if (petWin && !petWin.isDestroyed()) {
+      petWin.webContents.send(IPC_CHANNELS.CAT_SPEECH_EVENT, speechEvent);
+    }
+    if (speechEvent.phase === 'start') {
+      isCatTalking = true;
+      speechPulse += 1;
+      broadcastAppState();
+    } else if (speechEvent.phase === 'boundary') {
+      speechPulse += 1;
+    } else if (speechEvent.phase === 'end' || speechEvent.phase === 'error') {
+      isCatTalking = false;
+      broadcastAppState();
+    }
+  });
+  void sapiVoice.warmUp();
 
   dailyAggregationService = new DailyAggregationService({
     getSessionsOverlappingWindow: (startIso, endIso) =>
@@ -869,6 +983,45 @@ async function initializeCompanionApp(): Promise<void> {
     isNativeHostManifestPresent: () => isNativeHostManifestPresent(nativeManifestPath),
     onDataUpdated: (data) => {
       broadcastActivityData(data);
+    },
+    onCompanionEvent: (evt) => {
+      const soundSettings = normalizeCatSoundSettings(db?.getUserSettings());
+      if (evt === 'tracking_paused') {
+        petStateManager.setTransientReaction(
+          'concerned',
+          'Just letting you know, activity tracking is currently paused.',
+          2600
+        );
+        broadcastAppState();
+        presentCatNotification({
+          dedupeKey: `tracking_paused:${Date.now()}`,
+          type: 'tracking_paused',
+          title: 'Tracking Paused',
+          message: 'Just letting you know, activity tracking is currently paused.',
+          priority: 'normal',
+          durationSeconds: Math.min(8, soundSettings.notificationDurationSeconds || 8),
+          soundEffect: 'soft_idle',
+          voiceText: 'Just letting you know, activity tracking is currently paused.',
+          actions: [{ id: 'later', label: 'Okay', kind: 'dismiss' }],
+        });
+      } else if (evt === 'user_returned') {
+        const nowMs = Date.now();
+        if (nowMs - lastReturnNoticeAtMs < 10 * 60_000) {
+          return;
+        }
+        lastReturnNoticeAtMs = nowMs;
+        presentCatNotification({
+          dedupeKey: `user_returned:${nowMs}`,
+          type: 'activity_insight',
+          title: 'Welcome Back!',
+          message: 'Welcome back! Ready to continue?',
+          priority: 'low',
+          durationSeconds: Math.min(8, soundSettings.notificationDurationSeconds || 8),
+          soundEffect: 'soft_idle',
+          voiceText: 'Welcome back! Ready to continue?',
+          actions: [{ id: 'later', label: 'Thanks!', kind: 'dismiss' }],
+        });
+      }
     },
   });
 
@@ -960,15 +1113,64 @@ async function initializeCompanionApp(): Promise<void> {
 
   trayManager.init(initialSettings.petVisible, initialSettings.trackingEnabled);
   const petWin = petManager.create();
+  petWin.webContents.on('did-start-loading', () => {
+    petRendererReady = false;
+  });
+  petWin.on('closed', () => {
+    petRendererReady = false;
+  });
   bubbleManager.create(petWin.getBounds());
   if (catNotificationManager.getActiveNotification() && initialSettings.petVisible) {
     bubbleManager.show(petWin.getBounds());
   }
-  dashboardManager.openOrFocus('overview');
 
   await activityService.start();
   reviewSchedulerService.start();
+
+  // Only auto-open Dashboard if startup greeting is disabled or suppressed by cooldown;
+  // during startup greeting, the floating Cat greets calmly without opening Dashboard or stealing focus.
+  const canGreetNow = catNotificationManager.shouldTriggerStartupGreeting(initialSettings);
+  if (!canGreetNow) {
+    dashboardManager.openOrFocus('overview');
+  }
+
   broadcastAppState();
+}
+
+async function evaluateAndRunStartupGreeting(): Promise<void> {
+  if (startupGreetingEvaluated || isQuitting || !db || !catNotificationManager) {
+    return;
+  }
+  startupGreetingEvaluated = true;
+
+  const currentSettings = db.getUserSettings();
+  if (!catNotificationManager.shouldTriggerStartupGreeting(currentSettings)) {
+    return;
+  }
+
+  await sapiVoice.warmUp();
+  if (isQuitting) {
+    return;
+  }
+
+  const externalFs = await sapiVoice.isExternalForegroundFullscreen();
+  if (externalFs || dashboardManager?.getWindow()?.isFullScreen()) {
+    return;
+  }
+
+  const nowDate = new Date();
+  const soundSettings = normalizeCatSoundSettings(currentSettings);
+  const built = catNotificationManager.buildStartupGreetingNotification({
+    isFirstLaunch: launchContext.isFirstLaunch,
+    lastAppLaunchAt: launchContext.prevAppLaunchAt,
+    durationSeconds: soundSettings.notificationDurationSeconds,
+    now: nowDate,
+    dedupeKey: `startup_greeting:${nowDate.toISOString()}`,
+  });
+
+  db.updateUserSettings({ lastGreetingAt: nowDate.toISOString() });
+  petStateManager.setTransientReaction('happy', null, 4500);
+  presentCatNotification(built.input);
 }
 
 function performGracefulShutdown(): void {
@@ -977,7 +1179,11 @@ function performGracefulShutdown(): void {
     clearTimeout(bubbleExpiryTimer);
     bubbleExpiryTimer = null;
   }
-  sapiVoice.stop();
+  if (transientReactionTimer) {
+    clearTimeout(transientReactionTimer);
+    transientReactionTimer = null;
+  }
+  sapiVoice.dispose();
   reviewSchedulerService?.stop();
   void browserPipeServer?.stop();
   activityService?.shutdown();

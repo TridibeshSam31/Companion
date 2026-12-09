@@ -9,6 +9,7 @@ import type {
   CatNotificationType,
   CatSoundEffect,
   CatSoundSettings,
+  CatSpeechLifecycleEvent,
   CompanionAppStateSnapshot,
   DailyReport,
   InsightsTrendFilter,
@@ -75,6 +76,9 @@ export const IPC_CHANNELS = {
   REPORT_CAT_TALKING_STATE: 'companion:report-cat-talking-state',
   SPEAK_OFFLINE_FALLBACK: 'companion:speak-offline-fallback',
   STOP_OFFLINE_SPEECH: 'companion:stop-offline-speech',
+  NOTIFY_PET_READY: 'companion:notify-pet-ready',
+  CAT_INTERACTED: 'companion:cat-interacted',
+  PREVIEW_STARTUP_GREETING: 'companion:preview-startup-greeting',
   // Main -> Renderer push channels
   APP_STATE_CHANGED: 'companion:app-state-changed',
   DASHBOARD_NAVIGATE_EVENT: 'companion:dashboard-navigate',
@@ -82,6 +86,7 @@ export const IPC_CHANNELS = {
   ACTIVITY_DATA_UPDATED: 'companion:activity-data-updated',
   DAILY_REPORT_UPDATED: 'companion:daily-report-updated',
   CAT_AUDIO_COMMAND: 'companion:cat-audio-command',
+  CAT_SPEECH_EVENT: 'companion:cat-speech-event',
 } as const;
 
 export const VALID_NAV_SECTIONS: readonly NavSection[] = [
@@ -380,6 +385,7 @@ export function isValidAiSettingsUpdate(
 export type CatSoundSettingsUpdate = Partial<CatSoundSettings>;
 
 export const VALID_CAT_NOTIFICATION_TYPES: readonly CatNotificationType[] = [
+  'startup_greeting',
   'daily_review',
   'goal_completed',
   'milestone',
@@ -429,6 +435,21 @@ export function isValidCatSoundSettingsUpdate(
     return false;
   }
   if (c.muteAll !== undefined && typeof c.muteAll !== 'boolean') {
+    return false;
+  }
+  if (
+    c.startupGreetingEnabled !== undefined &&
+    typeof c.startupGreetingEnabled !== 'boolean'
+  ) {
+    return false;
+  }
+  if (
+    c.greetingCooldownMinutes !== undefined &&
+    (typeof c.greetingCooldownMinutes !== 'number' ||
+      !Number.isFinite(c.greetingCooldownMinutes) ||
+      c.greetingCooldownMinutes < 0 ||
+      c.greetingCooldownMinutes > 10080)
+  ) {
     return false;
   }
   if (c.quietHoursEnabled !== undefined && typeof c.quietHoursEnabled !== 'boolean') {
@@ -552,6 +573,9 @@ export interface CompanionBridgeApi {
   reportCatTalkingState: (talking: boolean) => Promise<void>;
   speakOfflineFallback: (text: string, volume: number) => Promise<boolean>;
   stopOfflineSpeech: () => Promise<void>;
+  notifyPetReady?: () => Promise<void>;
+  catInteracted?: () => Promise<CompanionAppStateSnapshot>;
+  previewStartupGreeting?: () => Promise<CatNotification | null>;
   onAppStateChanged: (
     listener: (snapshot: CompanionAppStateSnapshot) => void
   ) => () => void;
@@ -562,4 +586,7 @@ export interface CompanionBridgeApi {
   ) => () => void;
   onDailyReportUpdated: (listener: (report: DailyReport) => void) => () => void;
   onCatAudioCommand: (listener: (cmd: CatAudioCommand) => void) => () => void;
+  onCatSpeechEvent?: (
+    listener: (event: CatSpeechLifecycleEvent) => void
+  ) => () => void;
 }

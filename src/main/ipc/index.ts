@@ -125,6 +125,9 @@ export interface CompanionIpcController {
   reportCatTalkingState?: (talking: boolean) => void;
   speakOfflineFallback?: (text: string, volume: number) => Promise<boolean>;
   stopOfflineSpeech?: () => void;
+  notifyPetReady?: () => void;
+  catInteracted?: () => CompanionAppStateSnapshot;
+  previewStartupGreeting?: () => CatNotification | null;
 }
 
 export interface RegisterIpcOptions {
@@ -720,5 +723,26 @@ export function registerIpcHandlers(
   ipcMainApi.handle(IPC_CHANNELS.STOP_OFFLINE_SPEECH, (event) => {
     assertAuthorizedSender(event, isAllowedSender);
     controller.stopOfflineSpeech?.();
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.NOTIFY_PET_READY, (event) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    controller.notifyPetReady?.();
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.CAT_INTERACTED, (event) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (!controller.catInteracted) {
+      throw new Error('Cat interaction handler unavailable');
+    }
+    return controller.catInteracted();
+  });
+
+  ipcMainApi.handle(IPC_CHANNELS.PREVIEW_STARTUP_GREETING, (event) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (!controller.previewStartupGreeting) {
+      throw new Error('Startup greeting preview unavailable');
+    }
+    return controller.previewStartupGreeting();
   });
 }

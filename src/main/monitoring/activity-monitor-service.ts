@@ -42,6 +42,7 @@ export interface ActivityMonitorServiceOptions {
   sidecarBinaryPath?: string;
   spawnSidecar?: SidecarSpawner;
   onDataUpdated?: (data: ActivityDashboardData) => void;
+  onCompanionEvent?: (event: 'user_returned' | 'tracking_paused') => void;
   isBrowserPipeConnected?: () => boolean;
   isNativeHostManifestPresent?: () => boolean;
   now?: () => Date;
@@ -94,6 +95,9 @@ export class ActivityMonitorService {
   private readonly sidecarBinaryPath: string;
   private readonly spawnSidecar: SidecarSpawner;
   private readonly onDataUpdated?: (data: ActivityDashboardData) => void;
+  private readonly onCompanionEvent?: (
+    event: 'user_returned' | 'tracking_paused'
+  ) => void;
   private readonly isBrowserPipeConnected: () => boolean;
   private readonly isNativeHostManifestPresent: () => boolean;
   private readonly now: () => Date;
@@ -108,6 +112,7 @@ export class ActivityMonitorService {
   private restartAttempts = 0;
   private restartTimer: NodeJS.Timeout | null = null;
   private isIdle = false;
+  private idleStartedAtMs: number | null = null;
   private isLocked = false;
   private browserConnected = false;
 
@@ -138,6 +143,7 @@ export class ActivityMonitorService {
           windowsHide: true,
         }));
     this.onDataUpdated = options.onDataUpdated;
+    this.onCompanionEvent = options.onCompanionEvent;
     this.isBrowserPipeConnected = options.isBrowserPipeConnected ?? (() => false);
     this.isNativeHostManifestPresent =
       options.isNativeHostManifestPresent ?? (() => false);
@@ -326,16 +332,29 @@ export class ActivityMonitorService {
         }
         break;
       case 'idle_started':
+        if (!this.isIdle) {
+          this.idleStartedAtMs = Date.now();
+        }
         this.isIdle = true;
         break;
-      case 'idle_ended':
+      case 'idle_ended': {
+        const elapsedIdleMs =
+          this.idleStartedAtMs !== null ? Date.now() - this.idleStartedAtMs : 0;
+        this.idleStartedAtMs = null;
         this.isIdle = false;
+        if (elapsedIdleMs >= 5 * 60_000) {
+          this.petStateManager.triggerWakeUpReaction();
+          this.onCompanionEvent?.('user_returned');
+        }
         break;
+      }
       case 'workstation_locked':
         this.isLocked = true;
         break;
       case 'workstation_unlocked':
         this.isLocked = false;
+        this.petStateManager.triggerWakeUpReaction();
+        this.onCompanionEvent?.('user_returned');
         break;
       case 'system_suspended':
         this.isIdle = false;
@@ -344,6 +363,7 @@ export class ActivityMonitorService {
         this.isIdle = false;
         this.isLocked = false;
         this.petStateManager.triggerWakeUpReaction();
+        this.onCompanionEvent?.('user_returned');
         break;
       case 'monitor_error':
         if (!event.payload.recoverable) {
@@ -402,6 +422,7 @@ export class ActivityMonitorService {
     this.syncPetState();
     const data = this.getDashboardData();
     this.emitUpdate(data);
+    this.onCompanionEvent?.('tracking_paused');
     return data;
   }
 
@@ -423,6 +444,7 @@ export class ActivityMonitorService {
     this.syncPetState();
     const data = this.getDashboardData();
     this.emitUpdate(data);
+    this.onCompanionEvent?.('tracking_paused');
     return data;
   }
 

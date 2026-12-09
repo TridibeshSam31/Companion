@@ -5,6 +5,7 @@ export interface OrangeCatSvgProps {
   mood?: PetMood;
   animationState?: CatAnimationState;
   lookDirection?: CatBubbleSide | null;
+  speechPulse?: number;
   size?: number;
   hovered?: boolean;
   className?: string;
@@ -14,6 +15,7 @@ export const OrangeCatSvg: React.FC<OrangeCatSvgProps> = ({
   mood = 'resting',
   animationState,
   lookDirection = null,
+  speechPulse = 0,
   size = 128,
   hovered = false,
   className = '',
@@ -349,8 +351,8 @@ export const OrangeCatSvg: React.FC<OrangeCatSvgProps> = ({
             <ellipse
               cx="64"
               cy="59.6"
-              rx="4.2"
-              ry="3.1"
+              rx={speechPulse % 2 === 1 ? 4.6 : 3.9}
+              ry={speechPulse % 2 === 1 ? 3.8 : 2.6}
               fill="#9a3412"
               stroke="#7c2d12"
               strokeWidth="1.2"

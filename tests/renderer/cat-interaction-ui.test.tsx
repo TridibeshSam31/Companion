@@ -1,13 +1,20 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { CatNotification, CatSoundSettings } from '@shared/types';
+import type {
+  CatAudioCommand,
+  CatNotification,
+  CatSoundSettings,
+  CompanionAppStateSnapshot,
+} from '@shared/types';
 import { DEFAULT_CAT_SOUND_SETTINGS } from '@shared/types';
 import { CatSpeechBubble } from '@renderer/features/pet/CatSpeechBubble';
+import { FloatingPetView } from '@renderer/features/pet/FloatingPetView';
 import { OrangeCatSvg } from '@renderer/features/pet/OrangeCatSvg';
 import { resolveCatAnimationState } from '@renderer/features/pet/cat-animation-machine';
 import {
+  BrowserAndSapiVoiceProvider,
   SoundService,
   type SoundEffectPlayer,
   type VoiceSynthesisProvider,
@@ -229,5 +236,161 @@ describe('SoundService, Cat Animation State Machine & Interactive Speech Bubble'
 
     fireEvent.click(screen.getByRole('button', { name: 'Later' }));
     expect(onDismiss).toHaveBeenCalledWith('catn-review-1');
+  });
+
+  it('drives mouth pulse on onBoundary, resets talking state on stopAll/onEnd, falls back from failed SAPI to browser SpeechSynthesis, and wires FloatingPetView interactions without duplicate listeners', async () => {
+    const talkingStates: boolean[] = [];
+    let boundaryCount = 0;
+    let storedCallbacks: Parameters<VoiceSynthesisProvider['speak']>[2] | null = null;
+
+    const lifecycleVoice: VoiceSynthesisProvider = {
+      isAvailable: () => true,
+      async speak(_text, _vol, callbacks) {
+        storedCallbacks = callbacks;
+        callbacks.onStart?.();
+        callbacks.onBoundary?.(0, 3);
+        callbacks.onBoundary?.(4, 5);
+        return true;
+      },
+      cancel() {
+        storedCallbacks?.onEnd?.();
+      },
+    };
+
+    const service = new SoundService({
+      initialSettings: DEFAULT_CAT_SOUND_SETTINGS,
+      voiceProvider: lifecycleVoice,
+      sfxPlayer: makeSfxPlayer(),
+      onTalkingChange: (t) => talkingStates.push(t),
+      onBoundaryPulse: () => {
+        boundaryCount += 1;
+      },
+    });
+
+    await service.speak('Hello friend');
+    expect(talkingStates[0]).toBe(true);
+    expect(boundaryCount).toBe(2);
+    expect(service.isCurrentlyTalking()).toBe(true);
+
+    service.stopAll();
+    expect(service.isCurrentlyTalking()).toBe(false);
+    expect(talkingStates[talkingStates.length - 1]).toBe(false);
+
+    // Provider fallback: when SAPI fallback returns false, falls back to SpeechSynthesis
+    const speakSpy = vi.fn();
+    const originalSynth = window.speechSynthesis;
+    const originalUtterance = globalThis.SpeechSynthesisUtterance;
+    Object.defineProperty(window, 'speechSynthesis', {
+      configurable: true,
+      value: {
+        getVoices: () => [{ name: 'Microsoft Zira Desktop', lang: 'en-US', localService: true }],
+        cancel: vi.fn(),
+        speak: (utt: { onstart?: () => void; onend?: () => void }) => {
+          speakSpy(utt);
+          utt.onstart?.();
+          utt.onend?.();
+        },
+      },
+    });
+    class FakeUtterance {
+      public text: string;
+      public voice: unknown = null;
+      public volume = 1;
+      public pitch = 1;
+      public rate = 1;
+      public onstart?: () => void;
+      public onboundary?: () => void;
+      public onend?: () => void;
+      public onerror?: () => void;
+      constructor(t: string) {
+        this.text = t;
+      }
+    }
+    globalThis.SpeechSynthesisUtterance =
+      FakeUtterance as unknown as typeof SpeechSynthesisUtterance;
+
+    const prevApi = window.companionApi;
+    window.companionApi = {
+      speakOfflineFallback: vi.fn().mockResolvedValue(false),
+      stopOfflineSpeech: vi.fn().mockResolvedValue(undefined),
+      onCatSpeechEvent: vi.fn(() => () => {}),
+    } as unknown as Window['companionApi'];
+
+    try {
+      const provider = new BrowserAndSapiVoiceProvider();
+      const events: string[] = [];
+      const fallbackOk = await provider.speak('Fallback test', 0.5, {
+        onStart: () => events.push('start'),
+        onEnd: () => events.push('end'),
+      });
+      expect(fallbackOk).toBe(true);
+      expect(speakSpy).toHaveBeenCalledTimes(1);
+      expect(events).toEqual(['start', 'end']);
+    } finally {
+      Object.defineProperty(window, 'speechSynthesis', {
+        configurable: true,
+        value: originalSynth,
+      });
+      globalThis.SpeechSynthesisUtterance = originalUtterance;
+      window.companionApi = prevApi;
+    }
+
+    // FloatingPetView: emits notifyPetReady on mount, subscribes once to onCatAudioCommand, and calls catInteracted on click
+    let audioCmdListener: ((cmd: CatAudioCommand) => void) | null = null;
+    const petSnapshot: CompanionAppStateSnapshot = {
+      petVisible: true,
+      petMood: 'resting',
+      invitationDismissed: false,
+      activeSection: 'overview',
+      monitoringStatus: 'active',
+      trackingEnabled: true,
+      browserTrackingEnabled: true,
+      browserConnectionStatus: 'connected',
+      monitoringError: null,
+      soundSettings: DEFAULT_CAT_SOUND_SETTINGS,
+    };
+    const notifyPetReady = vi.fn().mockResolvedValue(undefined);
+    const catInteracted = vi.fn().mockResolvedValue(petSnapshot);
+    const reportCatTalkingState = vi.fn().mockResolvedValue(undefined);
+    const speakFallbackMock = vi.fn().mockResolvedValue(true);
+
+    window.companionApi = {
+      getAppState: vi.fn().mockResolvedValue(petSnapshot),
+      onAppStateChanged: vi.fn(() => () => {}),
+      onCatAudioCommand: vi.fn((cb) => {
+        audioCmdListener = cb;
+        return () => {};
+      }),
+      notifyPetReady,
+      catInteracted,
+      reportCatTalkingState,
+      speakOfflineFallback: speakFallbackMock,
+      stopOfflineSpeech: vi.fn().mockResolvedValue(undefined),
+      onCatSpeechEvent: vi.fn(() => () => {}),
+    } as unknown as Window['companionApi'];
+
+    const { unmount } = render(<FloatingPetView />);
+    await waitFor(() => {
+      expect(notifyPetReady).toHaveBeenCalledTimes(1);
+    });
+
+    const catButton = screen.getByRole('button', {
+      name: /COMPANION desktop pet/i,
+    });
+    fireEvent.pointerDown(catButton, { button: 0, pointerId: 1, screenX: 100, screenY: 100 });
+    fireEvent.pointerUp(catButton, { button: 0, pointerId: 1, screenX: 100, screenY: 100 });
+    expect(catInteracted).toHaveBeenCalledTimes(1);
+
+    // Notification audio command reaches SoundService
+    (audioCmdListener as ((cmd: CatAudioCommand) => void) | null)?.({
+      command: 'speak_text',
+      voiceText: 'Good evening!',
+    });
+    await waitFor(() => {
+      expect(speakFallbackMock).toHaveBeenCalledWith('Good evening!', 0.7);
+    });
+
+    unmount();
+    window.companionApi = undefined;
   });
 });
