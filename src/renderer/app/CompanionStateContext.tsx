@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import {
@@ -239,6 +240,7 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
   const [speechDiagnostics, setSpeechDiagnostics] =
     useState<SpeechDiagnosticsSnapshot | null>(null);
   const [onboardingManualOpen, setOnboardingManualOpen] = useState(false);
+  const activityMutationEpochRef = useRef(0);
   const [releaseMetadata, setReleaseMetadata] =
     useState<AppReleaseMetadata | null>(null);
   const [updateStatus, setUpdateStatus] = useState<AppUpdateStatus | null>(null);
@@ -300,8 +302,12 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       setIsLoadingActivity(false);
       return;
     }
+    const reqEpoch = activityMutationEpochRef.current;
     try {
       const data = await api.getActivityData(activityFilters);
+      if (reqEpoch !== activityMutationEpochRef.current) {
+        return;
+      }
       setActivityData(data);
       setPetMoodState(data.petMood);
     } catch (error) {
@@ -330,10 +336,11 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       }
     });
 
+    const initialFetchEpoch = activityMutationEpochRef.current;
     void api
       .getActivityData(activityFilters)
       .then((data) => {
-        if (!cancelled) {
+        if (!cancelled && initialFetchEpoch === activityMutationEpochRef.current) {
           setActivityData(data);
           setPetMoodState(data.petMood);
           setIsLoadingActivity(false);
@@ -1063,6 +1070,7 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
 
   const completeOnboarding = useCallback(async (input?: OnboardingCompletionInput) => {
     setOnboardingManualOpen(false);
+    activityMutationEpochRef.current += 1;
     const api = window.companionApi;
     if (!api?.completeOnboarding) {
       setActivityData((prev) => ({
@@ -1072,15 +1080,18 @@ export const CompanionStateProvider: React.FC<CompanionStateProviderProps> = ({
       return;
     }
     const next = await api.completeOnboarding(input);
+    activityMutationEpochRef.current += 1;
     setActivityData(next);
   }, []);
 
   const setCrashReportingOptIn = useCallback(async (optIn: boolean) => {
+    activityMutationEpochRef.current += 1;
     const api = window.companionApi;
     if (!api?.setCrashReportingOptIn) {
       return;
     }
     const next = await api.setCrashReportingOptIn(optIn);
+    activityMutationEpochRef.current += 1;
     setActivityData(next);
   }, []);
 

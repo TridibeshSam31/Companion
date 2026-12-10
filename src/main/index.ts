@@ -312,10 +312,23 @@ function finishManagedSpeech(
   broadcastAppState();
 }
 
+const fallbackAttemptedRequestIds = new Set<string>();
+
 async function playSapiFallback(
   request: { requestId: string; text: string; lifecycleGenerationId: number },
   reason: string
 ): Promise<void> {
+  if (fallbackAttemptedRequestIds.has(request.requestId)) {
+    return;
+  }
+  fallbackAttemptedRequestIds.add(request.requestId);
+  if (fallbackAttemptedRequestIds.size > 500) {
+    const oldest = fallbackAttemptedRequestIds.values().next().value;
+    if (typeof oldest === 'string') {
+      fallbackAttemptedRequestIds.delete(oldest);
+    }
+  }
+
   const settings = normalizeCatSoundSettings(db?.getUserSettings());
   if (
     isQuitting ||
@@ -363,7 +376,7 @@ async function dispatchManagedAudioCue(params: {
   }
 
   const trimmedText = params.voiceText?.trim() ?? '';
-  if (!trimmedText || !soundSettings.catVoiceEnabled) {
+  if (!trimmedText || !soundSettings.catVoiceEnabled || soundSettings.voiceVolume <= 0) {
     if (params.soundEffect !== 'none' && soundSettings.soundEffectsEnabled) {
       sendCatAudioCommand({
         command: params.notificationId ? 'play_notification' : 'play_sfx',
@@ -1101,8 +1114,13 @@ const controller: CompanionIpcController = {
   reportCatTalkingState: (talking: boolean) => {
     isCatTalking = talking;
     if (!talking) {
-      const activeRequestId = dialogueManager.getDiagnosticsSnapshot().activeRequestId;
-      if (activeRequestId) finishManagedSpeech(activeRequestId);
+      const diag = dialogueManager.getDiagnosticsSnapshot();
+      // Only browser fallback relies on visual talking-state stop as speech completion.
+      // Kokoro WAV playback must settle via reportCatSpeechPlayback('completed' | 'failed')
+      // so a WAV playback error can still trigger Windows SAPI fallback once.
+      if (diag.activeRequestId && diag.activeVoiceProvider === 'browser_fallback') {
+        finishManagedSpeech(diag.activeRequestId);
+      }
     }
     broadcastAppState();
   },

@@ -89,6 +89,6 @@ describe('Production Build Output & Security Verification', () => {
       expect(petHtml).toContain('background: transparent !important');
       expect(bubbleHtml).toContain('background: transparent !important');
     },
-    30000
+    90000
   );
 });

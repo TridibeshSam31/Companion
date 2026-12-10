@@ -66,6 +66,7 @@ function makePhase4Api(overrides: Partial<CompanionBridgeApi> = {}): CompanionBr
     browserSessionsByParent: {},
     settings,
   };
+  let currentActivity: ActivityDashboardData = baseActivity;
 
   const baseSnap: CompanionAppStateSnapshot = {
     petVisible: true,
@@ -92,7 +93,7 @@ function makePhase4Api(overrides: Partial<CompanionBridgeApi> = {}): CompanionBr
     dismissInvitation: vi.fn().mockResolvedValue(baseSnap),
     acceptInvitation: vi.fn().mockResolvedValue(baseSnap),
     triggerDemoInvitation: vi.fn().mockResolvedValue(baseSnap),
-    getActivityData: vi.fn().mockResolvedValue(baseActivity),
+    getActivityData: vi.fn().mockImplementation(async () => currentActivity),
     pauseTracking: vi.fn().mockResolvedValue(baseActivity),
     resumeTracking: vi.fn().mockResolvedValue(baseActivity),
     setTrackingEnabled: vi.fn().mockResolvedValue(baseActivity),
@@ -140,13 +141,23 @@ function makePhase4Api(overrides: Partial<CompanionBridgeApi> = {}): CompanionBr
     reportCatTalkingState: vi.fn().mockResolvedValue(undefined),
     speakOfflineFallback: vi.fn().mockResolvedValue(false),
     stopOfflineSpeech: vi.fn().mockResolvedValue(undefined),
-    completeOnboarding: vi.fn().mockResolvedValue({
-      ...baseActivity,
-      settings: { ...settings, onboardingCompleted: true },
+    completeOnboarding: vi.fn().mockImplementation(async () => {
+      currentActivity = {
+        ...currentActivity,
+        settings: { ...currentActivity.settings, onboardingCompleted: true },
+      };
+      return currentActivity;
     }),
-    setCrashReportingOptIn: vi.fn().mockResolvedValue({
-      ...baseActivity,
-      settings: { ...settings, onboardingCompleted: true, crashReportingOptIn: true },
+    setCrashReportingOptIn: vi.fn().mockImplementation(async (optIn: boolean) => {
+      currentActivity = {
+        ...currentActivity,
+        settings: {
+          ...currentActivity.settings,
+          onboardingCompleted: true,
+          crashReportingOptIn: Boolean(optIn),
+        },
+      };
+      return currentActivity;
     }),
     getReleaseMetadata: vi.fn().mockResolvedValue({
       version: '0.4.0',
