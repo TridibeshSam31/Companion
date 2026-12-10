@@ -54,6 +54,7 @@ import type {
   ReportRecommendation,
   SanitizedDiagnosticBundle,
   SpeechDiagnosticsSnapshot,
+  SpeechPlaybackReport,
   TrackingDiagnosticsSnapshot,
   WeeklyReport,
 } from '@shared/types';
@@ -132,6 +133,7 @@ export interface CompanionIpcController {
   testCatVoice?: (text?: string) => void;
   testNotificationSound?: (effect?: CatSoundEffect) => void;
   reportCatTalkingState?: (talking: boolean) => void;
+  reportCatSpeechPlayback?: (report: SpeechPlaybackReport) => void;
   speakOfflineFallback?: (
     text: string,
     volume: number,
@@ -237,6 +239,7 @@ export function registerIpcHandlers(
     IPC_CHANNELS.TEST_CAT_VOICE,
     IPC_CHANNELS.TEST_NOTIFICATION_SOUND,
     IPC_CHANNELS.REPORT_CAT_TALKING_STATE,
+    IPC_CHANNELS.REPORT_CAT_SPEECH_PLAYBACK,
     IPC_CHANNELS.SPEAK_OFFLINE_FALLBACK,
     IPC_CHANNELS.STOP_OFFLINE_SPEECH,
     IPC_CHANNELS.NOTIFY_PET_READY,
@@ -767,6 +770,34 @@ export function registerIpcHandlers(
       controller.reportCatTalkingState?.(talking);
     }
   );
+
+  ipcMainApi.handle(IPC_CHANNELS.REPORT_CAT_SPEECH_PLAYBACK, (event, report: unknown) => {
+    assertAuthorizedSender(event, isAllowedSender);
+    if (
+      typeof report !== 'object' ||
+      report === null ||
+      Array.isArray(report)
+    ) {
+      throw new TypeError('Invalid speech playback report');
+    }
+    const raw = report as Record<string, unknown>;
+    if (
+      typeof raw.requestId !== 'string' ||
+      !raw.requestId.trim() ||
+      typeof raw.lifecycleGenerationId !== 'number' ||
+      !Number.isFinite(raw.lifecycleGenerationId) ||
+      (raw.phase !== 'started' && raw.phase !== 'completed' && raw.phase !== 'failed') ||
+      (raw.reason !== undefined && typeof raw.reason !== 'string')
+    ) {
+      throw new TypeError('Invalid speech playback report');
+    }
+    controller.reportCatSpeechPlayback?.({
+      requestId: raw.requestId,
+      lifecycleGenerationId: raw.lifecycleGenerationId,
+      phase: raw.phase,
+      reason: raw.reason,
+    });
+  });
 
   ipcMainApi.handle(
     IPC_CHANNELS.SPEAK_OFFLINE_FALLBACK,

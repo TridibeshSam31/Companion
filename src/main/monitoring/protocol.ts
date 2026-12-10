@@ -34,6 +34,8 @@ export interface ForegroundChangedPayload {
 export interface IdleStartedPayload {
   idle_seconds: number;
   threshold_seconds: number;
+  /** Precise sidecar measurement. `idle_seconds` is retained for protocol v1 compatibility. */
+  idle_milliseconds?: number;
 }
 
 export interface IdleEndedPayload {
@@ -197,6 +199,14 @@ export function parseSidecarEventLine(rawLine: string): ParseSidecarResult {
       !Number.isFinite(payload.threshold_seconds)
     ) {
       return { ok: false, error: 'Invalid idle_started payload' };
+    }
+    if (
+      payload.idle_milliseconds !== undefined &&
+      (typeof payload.idle_milliseconds !== 'number' ||
+        !Number.isFinite(payload.idle_milliseconds) ||
+        payload.idle_milliseconds < 0)
+    ) {
+      return { ok: false, error: 'Invalid idle_started idle_milliseconds payload' };
     }
   } else if (eventType === 'idle_ended') {
     if (

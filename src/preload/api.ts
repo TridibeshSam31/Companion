@@ -49,6 +49,7 @@ import type {
   OnboardingCompletionInput,
   PetMood,
   RecommendationStatus,
+  SpeechPlaybackReport,
 } from '@shared/types';
 
 export function createCompanionBridgeApi(
@@ -335,6 +336,20 @@ export function createCompanionBridgeApi(
         return Promise.reject(new TypeError('Invalid talking boolean'));
       }
       return ipc.invoke(IPC_CHANNELS.REPORT_CAT_TALKING_STATE, talking);
+    },
+    reportCatSpeechPlayback: (report: SpeechPlaybackReport) => {
+      if (
+        !report ||
+        typeof report.requestId !== 'string' ||
+        !report.requestId.trim() ||
+        typeof report.lifecycleGenerationId !== 'number' ||
+        !Number.isFinite(report.lifecycleGenerationId) ||
+        !['started', 'completed', 'failed'].includes(report.phase) ||
+        (report.reason !== undefined && typeof report.reason !== 'string')
+      ) {
+        return Promise.reject(new TypeError('Invalid speech playback report'));
+      }
+      return ipc.invoke(IPC_CHANNELS.REPORT_CAT_SPEECH_PLAYBACK, report);
     },
 
     speakOfflineFallback: (

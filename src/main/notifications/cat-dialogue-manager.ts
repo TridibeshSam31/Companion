@@ -1049,6 +1049,11 @@ export class CatDialogueManager {
     };
   }
 
+  /** Kept main-process-only so a renderer failure can retry the exact authorized request. */
+  public getActiveSpeechText(): string | null {
+    return this.activeRequest?.message ?? null;
+  }
+
   public getAuditionSentence(): string {
     return VOICE_AUDITION_SENTENCE;
   }

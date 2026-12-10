@@ -23,6 +23,7 @@ import type {
   ReportRecommendation,
   SanitizedDiagnosticBundle,
   SpeechDiagnosticsSnapshot,
+  SpeechPlaybackReport,
   SpeechTriggerReason,
   TrackingDiagnosticsSnapshot,
   WeeklyReport,
@@ -83,6 +84,7 @@ export const IPC_CHANNELS = {
   TEST_CAT_VOICE: 'companion:test-cat-voice',
   TEST_NOTIFICATION_SOUND: 'companion:test-notification-sound',
   REPORT_CAT_TALKING_STATE: 'companion:report-cat-talking-state',
+  REPORT_CAT_SPEECH_PLAYBACK: 'companion:report-cat-speech-playback',
   SPEAK_OFFLINE_FALLBACK: 'companion:speak-offline-fallback',
   STOP_OFFLINE_SPEECH: 'companion:stop-offline-speech',
   NOTIFY_PET_READY: 'companion:notify-pet-ready',
@@ -684,6 +686,7 @@ export interface CompanionBridgeApi {
   testCatVoice: (text?: string) => Promise<void>;
   testNotificationSound: (effect?: CatSoundEffect) => Promise<void>;
   reportCatTalkingState: (talking: boolean) => Promise<void>;
+  reportCatSpeechPlayback?: (report: SpeechPlaybackReport) => Promise<void>;
   speakOfflineFallback: (
     text: string,
     volume: number,

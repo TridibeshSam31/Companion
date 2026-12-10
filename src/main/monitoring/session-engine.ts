@@ -263,10 +263,28 @@ export class SessionEngine {
             return;
           }
           if (this.openInterval) {
+            const reportedIdleMs = Math.max(
+              0,
+              Math.round(
+                event.payload.idle_milliseconds ?? event.payload.idle_seconds * 1000
+              )
+            );
+            const eventUtcMs = Date.parse(event.timestamp);
+            const idleStartUtcMs = Number.isFinite(eventUtcMs)
+              ? Math.max(this.openInterval.startedAtUtcMs, eventUtcMs - reportedIdleMs)
+              : this.openInterval.startedAtUtcMs;
+            const idleStartIso = new Date(idleStartUtcMs).toISOString();
+            // The sidecar supplies a monotonic idle duration too. Align the local monotonic
+            // endpoint with the backdated UTC endpoint; otherwise computeDurationSeconds
+            // would select the later poll time and incorrectly credit idle time as active.
+            const idleStartMonotonicMs = Math.max(
+              this.openInterval.startedAtMonotonicMs,
+              monoNow - reportedIdleMs
+            );
             this.closeOpenIntervalInternal(
-              event.timestamp,
+              idleStartIso,
               'idle_threshold',
-              monoNow
+              idleStartMonotonicMs
             );
           }
           this.startIntervalInternal({

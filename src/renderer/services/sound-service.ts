@@ -489,6 +489,7 @@ export class SoundService {
     durationMs?: number;
     envelope?: number[];
     speechId?: string;
+    onPlaybackStarted?: () => void;
   }): Promise<boolean> {
     if (
       !params.wavDataUrl ||
@@ -546,6 +547,7 @@ export class SoundService {
         audio.onplay = () => {
           this.isSpeaking = true;
           this.onTalkingChange?.(true);
+          params.onPlaybackStarted?.();
           if (env.length > 0) {
             this.activeEnvelopeTimer = setInterval(() => {
               if (this.activeSpeechAudio !== audio) return;
@@ -662,16 +664,17 @@ export class SoundService {
     durationMs?: number;
     envelope?: number[];
     forceReplay?: boolean;
-  }): Promise<void> {
+    onSpeechPlaybackStarted?: () => void;
+  }): Promise<boolean> {
     if (params.notificationId && !params.forceReplay) {
       if (this.playedNotificationIds.has(params.notificationId)) {
-        return;
+        return false;
       }
       this.playedNotificationIds.add(params.notificationId);
     }
     if (params.speechId && !params.forceReplay) {
       if (this.playedSpeechIds.has(params.speechId)) {
-        return;
+        return false;
       }
       // Note: Do not add to playedSpeechIds twice when speak/playWavSpeech also checks it;
       // pass via played here only if no wav/speak id overlap. Let's mark wav vs speak distinctly.
@@ -688,7 +691,7 @@ export class SoundService {
       this.isAudioMuted() ||
       !this.settings.catVoiceEnabled
     ) {
-      return;
+      return false;
     }
 
     if (params.wavDataUrl) {
@@ -700,23 +703,19 @@ export class SoundService {
         this.isAudioMuted() ||
         !this.settings.catVoiceEnabled
       ) {
-        return;
+        return false;
       }
-      const tokenBeforeWav = this.speechSessionToken;
       const wavOk = await this.playWavSpeech({
         wavDataUrl: params.wavDataUrl,
         durationMs: params.durationMs,
         envelope: params.envelope,
         speechId: params.speechId,
+        onPlaybackStarted: params.onSpeechPlaybackStarted,
       });
-      if (
-        wavOk ||
-        this.speechSessionToken !== tokenBeforeWav + 1 ||
-        this.isAudioMuted() ||
-        !this.settings.catVoiceEnabled
-      ) {
-        return;
-      }
+      // The main process owns fallback selection. Returning a failed WAV playback
+      // lets it use the independent Windows SAPI worker exactly once.
+      if (wavOk) return true;
+      return false;
     }
 
     if (params.voiceText) {
@@ -724,9 +723,10 @@ export class SoundService {
         await new Promise((r) => setTimeout(r, 240));
       }
       if (this.isAudioMuted() || !this.settings.catVoiceEnabled) {
-        return;
+        return false;
       }
-      await this.speak(params.voiceText, params.speechMeta);
+      return this.speak(params.voiceText, params.speechMeta);
     }
+    return sfxPlayed;
   }
 }

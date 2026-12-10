@@ -246,8 +246,9 @@ describe('Deterministic SessionEngine', () => {
       '2026-12-09T00:00:00.000Z',
       '2026-12-09T10:20:00.000Z'
     );
-    // Active: 300s (Code) + 300s (Chrome) + 60s (Code) + 60s (Code) = 720s
-    expect(summary.activeSeconds).toBe(720);
+    // The 60s measured idle span before idle_started is no longer credited to Chrome.
+    // Active: 300s (Code) + 240s (Chrome) + 60s (Code) + 60s (Code) = 660s
+    expect(summary.activeSeconds).toBe(660);
     // Idle: 120s
     expect(summary.idleSeconds).toBe(120);
     // Locked: 120s
@@ -336,6 +337,42 @@ describe('Deterministic SessionEngine', () => {
     expect(sumApps).toBe(today.activeSeconds);
     expect(sumCats).toBe(today.activeSeconds);
 
+    db.close();
+  });
+
+  it('does not attribute the measured idle span to the foreground application', async () => {
+    const db = new CompanionSqliteDatabase(':memory:');
+    await db.initialize();
+    let monoMs = 0;
+    const engine = new SessionEngine(db, {
+      monotonicMs: () => monoMs,
+      nowIso: () => '2026-12-09T09:10:00.000Z',
+    });
+
+    engine.processEvent({
+      protocol_version: 1,
+      event_id: 'active-before-idle',
+      type: 'foreground_changed',
+      timestamp: '2026-12-09T09:00:00.000Z',
+      payload: { process_id: 1, executable: 'Code.exe', application_id: 'code' },
+    });
+    monoMs = 600_000;
+    engine.processEvent({
+      protocol_version: 1,
+      event_id: 'idle-detected',
+      type: 'idle_started',
+      timestamp: '2026-12-09T09:10:00.000Z',
+      payload: {
+        idle_seconds: 120,
+        idle_milliseconds: 120_000,
+        threshold_seconds: 60,
+      },
+    });
+
+    const sessions = db.getRecentSessions(10, '2026-12-09T09:10:00.000Z');
+    const active = sessions.find((session) => session.applicationId === 'code');
+    expect(active?.endedAt).toBe('2026-12-09T09:08:00.000Z');
+    expect(active?.durationSeconds).toBe(480);
     db.close();
   });
 });

@@ -290,6 +290,58 @@ function broadcastAppState(): CompanionAppStateSnapshot {
   return snapshot;
 }
 
+function finishManagedSpeech(
+  requestId: string,
+  options: { failed?: boolean; reason?: string } = {}
+): void {
+  const nextQueued = dialogueManager.markSpeechFinished({
+    requestId,
+    failed: options.failed,
+    reason: options.reason,
+  });
+  if (nextQueued) {
+    void dispatchManagedAudioCue({
+      category: nextQueued.category,
+      triggerReason: nextQueued.triggerReason,
+      priority: nextQueued.priority,
+      soundEffect: nextQueued.soundEffect,
+      voiceText: nextQueued.text,
+      notificationId: nextQueued.notificationId,
+    });
+  }
+  broadcastAppState();
+}
+
+async function playSapiFallback(
+  request: { requestId: string; text: string; lifecycleGenerationId: number },
+  reason: string
+): Promise<void> {
+  const settings = normalizeCatSoundSettings(db?.getUserSettings());
+  if (
+    isQuitting ||
+    !settings.catVoiceEnabled ||
+    isAudioSuppressed(settings) ||
+    settings.voiceVolume <= 0 ||
+    !dialogueManager.isAuthorizedForPlayback(
+      request.requestId,
+      request.lifecycleGenerationId
+    ).ok
+  ) {
+    finishManagedSpeech(request.requestId, { failed: true, reason });
+    return;
+  }
+
+  lastAudioEngineUsed = 'sapi_fallback';
+  dialogueManager.setActiveVoiceProvider('sapi_fallback');
+  dialogueManager.markPlaybackStarted(request.requestId, 'sapi_fallback');
+  broadcastAppState();
+  const played = await sapiVoice.speak(request.text, settings.voiceVolume);
+  finishManagedSpeech(request.requestId, {
+    failed: !played,
+    reason: played ? undefined : `${reason}:sapi_playback_failed`,
+  });
+}
+
 async function dispatchManagedAudioCue(params: {
   category: DialogueCategory;
   triggerReason?: SpeechTriggerReason;
@@ -407,30 +459,9 @@ async function dispatchManagedAudioCue(params: {
     return;
   }
 
-  // Emergency offline SAPI5 / Browser SpeechSynthesis fallback
-  lastAudioEngineUsed = 'sapi_fallback';
-  dialogueManager.setActiveVoiceProvider('sapi_fallback');
-  dialogueManager.markPlaybackStarted(req.requestId, 'sapi_fallback');
-  broadcastAppState();
-  if (req.notificationId) {
-    sendCatAudioCommand({
-      command: 'play_notification',
-      notificationId: req.notificationId,
-      speechId: req.requestId,
-      speechRequest: req,
-      lifecycleGenerationId: req.lifecycleGenerationId,
-      soundEffect: req.soundEffect,
-      voiceText: req.text,
-    });
-  } else {
-    sendCatAudioCommand({
-      command: 'speak_text',
-      speechId: req.requestId,
-      speechRequest: req,
-      lifecycleGenerationId: req.lifecycleGenerationId,
-      voiceText: req.text,
-    });
-  }
+  // SAPI runs in the main process, so fallback remains audible while the dashboard
+  // is minimized or the pet renderer is restarting. Completion comes from the OS worker.
+  void playSapiFallback(req, 'kokoro_synthesis_unavailable');
 }
 
 function presentCatNotification(
@@ -1070,19 +1101,39 @@ const controller: CompanionIpcController = {
   reportCatTalkingState: (talking: boolean) => {
     isCatTalking = talking;
     if (!talking) {
-      const nextQueued = dialogueManager.markSpeechFinished();
-      if (nextQueued) {
-        void dispatchManagedAudioCue({
-          category: nextQueued.category,
-          triggerReason: nextQueued.triggerReason,
-          priority: nextQueued.priority,
-          soundEffect: nextQueued.soundEffect,
-          voiceText: nextQueued.text,
-          notificationId: nextQueued.notificationId,
-        });
-      }
+      const activeRequestId = dialogueManager.getDiagnosticsSnapshot().activeRequestId;
+      if (activeRequestId) finishManagedSpeech(activeRequestId);
     }
     broadcastAppState();
+  },
+  reportCatSpeechPlayback: (report) => {
+    const authorized = dialogueManager.isAuthorizedForPlayback(
+      report.requestId,
+      report.lifecycleGenerationId
+    );
+    if (!authorized.ok) {
+      return;
+    }
+    if (report.phase === 'started') {
+      lastAudioEngineUsed = 'kokoro_neural';
+      dialogueManager.markPlaybackStarted(report.requestId, 'kokoro_neural');
+      broadcastAppState();
+      return;
+    }
+    if (report.phase === 'completed') {
+      finishManagedSpeech(report.requestId);
+      return;
+    }
+    // Audio generation is not playback. A renderer playback failure must be
+    // surfaced and retried through the independent Windows SAPI worker.
+    void playSapiFallback(
+      {
+        requestId: report.requestId,
+        text: dialogueManager.getActiveSpeechText() ?? '',
+        lifecycleGenerationId: report.lifecycleGenerationId,
+      },
+      report.reason ?? 'renderer_wav_playback_failed'
+    );
   },
   speakOfflineFallback: (
     text: string,

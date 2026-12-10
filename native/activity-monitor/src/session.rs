@@ -161,6 +161,10 @@ impl MonitorSessionState {
                     timestamp,
                     json!({
                         "idle_seconds": idle_ms / 1000,
+                        // Preserve the full measured input-idle span so the main process
+                        // can close foreground accounting at the last real input, rather
+                        // than at this later polling-detection moment.
+                        "idle_milliseconds": idle_ms,
                         "threshold_seconds": idle_threshold_seconds
                     }),
                 ));

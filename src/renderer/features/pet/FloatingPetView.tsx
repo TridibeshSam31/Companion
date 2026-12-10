@@ -125,18 +125,30 @@ export const FloatingPetView: React.FC = () => {
             lifecycleGenerationId: cmd.speechRequest.lifecycleGenerationId,
           }
         : undefined;
+      const reportWavPlayback = (phase: 'started' | 'completed' | 'failed') => {
+        if (!speechMeta) return;
+        void api.reportCatSpeechPlayback?.({
+          requestId: speechMeta.requestId,
+          lifecycleGenerationId: speechMeta.lifecycleGenerationId,
+          phase,
+          ...(phase === 'failed' ? { reason: 'renderer_wav_playback_failed' } : {}),
+        });
+      };
 
       if (cmd.command === 'play_sfx' && cmd.soundEffect) {
         void soundService.playSoundEffect(cmd.soundEffect);
         return;
       }
       if (cmd.command === 'play_wav_speech' && cmd.wavDataUrl) {
-        void soundService.playWavSpeech({
-          wavDataUrl: cmd.wavDataUrl,
-          durationMs: cmd.durationMs,
-          envelope: cmd.envelope,
-          speechId: cmd.speechId ?? cmd.speechRequest?.requestId,
-        });
+        void soundService
+          .playWavSpeech({
+            wavDataUrl: cmd.wavDataUrl,
+            durationMs: cmd.durationMs,
+            envelope: cmd.envelope,
+            speechId: cmd.speechId ?? cmd.speechRequest?.requestId,
+            onPlaybackStarted: () => reportWavPlayback('started'),
+          })
+          .then((ok) => reportWavPlayback(ok ? 'completed' : 'failed'));
         return;
       }
       if (cmd.command === 'speak_text' && cmd.voiceText) {
@@ -144,16 +156,21 @@ export const FloatingPetView: React.FC = () => {
         return;
       }
       if (cmd.command === 'play_notification') {
-        void soundService.playNotificationCue({
-          notificationId: cmd.notificationId,
-          speechId: cmd.speechId ?? cmd.speechRequest?.requestId,
-          speechMeta,
-          soundEffect: cmd.soundEffect,
-          voiceText: cmd.voiceText,
-          wavDataUrl: cmd.wavDataUrl,
-          durationMs: cmd.durationMs,
-          envelope: cmd.envelope,
-        });
+        void soundService
+          .playNotificationCue({
+            notificationId: cmd.notificationId,
+            speechId: cmd.speechId ?? cmd.speechRequest?.requestId,
+            speechMeta,
+            soundEffect: cmd.soundEffect,
+            voiceText: cmd.voiceText,
+            wavDataUrl: cmd.wavDataUrl,
+            durationMs: cmd.durationMs,
+            envelope: cmd.envelope,
+            onSpeechPlaybackStarted: () => reportWavPlayback('started'),
+          })
+          .then((ok) => {
+            if (cmd.wavDataUrl) reportWavPlayback(ok ? 'completed' : 'failed');
+          });
       }
     });
 

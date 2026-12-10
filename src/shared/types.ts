@@ -800,6 +800,14 @@ export interface CatSpeechLifecycleEvent {
   charLength?: number;
 }
 
+/** Renderer-confirmed result for a neural WAV playback request. */
+export interface SpeechPlaybackReport {
+  requestId: string;
+  lifecycleGenerationId: number;
+  phase: 'started' | 'completed' | 'failed';
+  reason?: string;
+}
+
 export interface TrackingDiagnosticEvent {
   id: string;
   timestamp: string;

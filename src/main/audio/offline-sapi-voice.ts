@@ -242,7 +242,10 @@ export class OfflineWindowsSapiVoice {
         resolve(ok);
       };
 
-      const guard = setTimeout(() => finishWarmup(false), 12000);
+      // The first System.Speech JIT/Add-Type invocation can be slow while Windows
+      // is under load (for example alongside Kokoro warmup); do not misclassify it
+      // as an unavailable voice engine after only twelve seconds.
+      const guard = setTimeout(() => finishWarmup(false), 20_000);
       guard.unref?.();
 
       try {
@@ -281,6 +284,16 @@ export class OfflineWindowsSapiVoice {
               });
             }
             newlineIdx = this.stdoutBuffer.indexOf('\n');
+          }
+        });
+
+        // Surface worker startup failures in development diagnostics instead of
+        // turning a missing SAPI capability into a silent fallback loop.
+        child.stderr.setEncoding('utf8');
+        child.stderr.on('data', (chunk: string) => {
+          const detail = chunk.trim();
+          if (detail) {
+            console.warn(`[OfflineWindowsSapiVoice] ${detail}`);
           }
         });
 
